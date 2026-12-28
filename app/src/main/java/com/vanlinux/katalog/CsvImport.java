@@ -8,7 +8,7 @@ import java.util.*;
 /** Column mapping and row-level validation for arbitrary UTF-8 CSV files. */
 final class CsvImport {
     static final String IGNORE="";
-    static final String[] SPECIAL={"id","category","updatedAt","fields_json","photos_json","category_fields_json"};
+    static final String[] SPECIAL={"id","category","updatedAt","fields_json","photos_json","category_fields_json","category_rules_json"};
     static final String ISBN="Identificador (ISBN / ISSN / EAN / UPC)";
     static final class Source {
         final List<List<String>> rows;
@@ -98,12 +98,16 @@ final class CsvImport {
                 LinkedHashSet<String> template=new LinkedHashSet<>();
                 JSONArray previous=cats.optJSONArray(cat);if(previous!=null)for(int k=0;k<previous.length();k++)template.add(previous.getString(k));
                 if(!map.getOrDefault("category_fields_json","").isEmpty()){
-                    JSONArray extra=new JSONArray(map.get("category_fields_json"));
+                    template.clear();JSONArray extra=new JSONArray(map.get("category_fields_json"));
                     for(int k=0;k<extra.length();k++){Object field=extra.get(k);if(!(field instanceof String)||((String)field).trim().isEmpty())throw new IOException("campo de categoría inválido");template.add((String)field);}
                 }
                 // A regular custom column is promoted to a category field.
                 for(String target:mapping)if(!target.isEmpty()&&!Arrays.asList(SPECIAL).contains(target)&&!Arrays.asList(Catalog.COMMON).contains(target)&&fields.has(target))template.add(target);
                 String id=item.getString("id");if(!ids.add(id))throw new IOException("UUID repetido en el CSV");
+                if(!map.getOrDefault("category_rules_json","").isEmpty()){
+                    JSONObject rules=new JSONObject(map.get("category_rules_json"));Iterator<String> keys=rules.keys();while(keys.hasNext())FieldRules.validateRule(rules.getJSONObject(keys.next()));
+                    JSONObject all=result.optJSONObject("categoryRules");if(all==null){all=new JSONObject();result.put("categoryRules",all);}all.put(cat,rules);
+                }
                 cats.put(cat,new JSONArray(template));items.put(item);
             }catch(Exception e){parsed.error(i+1,e.getMessage()==null?"registro inválido":e.getMessage());}
         }

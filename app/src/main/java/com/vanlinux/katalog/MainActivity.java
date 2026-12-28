@@ -123,7 +123,8 @@ public class MainActivity extends Activity {
         results=scrolling();populate();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){query=s.toString();pageLimit=48;populate();} public void afterTextChanged(Editable e){}});
         gap(root,8);action(root,"+  Nuevo registro",true,this::newItem);
-        pair(root,"Estadísticas",this::stats,"Administrar",this::manage);
+        pair(root,"Colecciones",this::collections,"Estadísticas",this::stats);
+        pair(root,"Editar varias",this::batch,"Administrar",this::manage);
     }
     private List<JSONObject> filtered(){
         List<JSONObject> all=catalog.list();String q=query.trim().toLowerCase(Locale.ROOT);
@@ -140,7 +141,7 @@ public class MainActivity extends Activity {
         int cols=grid?Math.max(2,Math.min(5,(width-24)/165)):1;
         LinearLayout r=null;
         for(int i=0;i<shown;i++){if(i%cols==0){r=row();r.setGravity(Gravity.TOP);results.addView(r);gap(results,10);}
-            JSONObject item=all.get(i);LinearLayout card=grid?col():row();card.setPadding(d(10),d(10),d(10),d(10));card.setBackground(shape(surface,12));card.setOnClickListener(v->open(item));card.setClickable(true);card.setFocusable(true);
+            JSONObject item=all.get(i);LinearLayout card=grid?col():row();card.setPadding(d(10),d(10),d(10),d(10));card.setBackground(shape(surface,12));card.setOnClickListener(v->detail(item));card.setClickable(true);card.setFocusable(true);
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);cp.setMargins(d(3),0,d(3),0);r.addView(card,cp);
             ImageView cover=cover(item);card.addView(cover,grid?new LinearLayout.LayoutParams(-1,d(155)):new LinearLayout.LayoutParams(d(58),d(76)));
             LinearLayout info=col();if(grid){gap(card,8);card.addView(info);}else{LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,-2,1);ip.setMargins(d(12),0,0,0);card.addView(info,ip);}
@@ -167,16 +168,16 @@ public class MainActivity extends Activity {
         JSONObject values=draft.optJSONObject("fields");LinkedHashSet<String> fields=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));
         JSONArray template=catalog.cats().optJSONArray(draft.optString("category"));for(int i=0;template!=null&&i<template.length();i++)fields.add(template.optString(i));
         values.keys().forEachRemaining(fields::add);
-        for(String k:fields){if("Estado".equals(k)){label(body,k,13,muted,true);stateInput=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Catalog.STATES);stateInput.setAdapter(a);int pos=Arrays.asList(Catalog.STATES).indexOf(values.optString(k));stateInput.setSelection(Math.max(0,pos));stateInput.setBackground(shape(surface,10));body.addView(stateInput,new LinearLayout.LayoutParams(-1,d(48)));gap(body,10);continue;}
-            label(body,k.equals("Título")?"Título *":k,13,muted,true);gap(body,4);EditText edit=input(values.optString(k),k,k.equals("Notas"));body.addView(edit);inputs.put(k,edit);gap(body,10);}
-        action(body,"+  Campo de esta ficha",false,()->{collect();askText("Nuevo campo","Nombre",name->{if(draft.optJSONObject("fields").has(name)||Arrays.asList(Catalog.COMMON).contains(name)){notice("Ese campo ya existe");return;}try{draft.optJSONObject("fields").put(name,"");editor();}catch(Exception e){error(e);}});});
+        for(String k:fields){if(CollectorTools.hidden(k))continue;if("Estado".equals(k)){label(body,k,13,muted,true);stateInput=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Catalog.STATES);stateInput.setAdapter(a);int pos=Arrays.asList(Catalog.STATES).indexOf(values.optString(k));stateInput.setSelection(Math.max(0,pos));stateInput.setBackground(shape(surface,10));body.addView(stateInput,new LinearLayout.LayoutParams(-1,d(48)));gap(body,10);continue;}
+            JSONObject rule=FieldRules.rule(catalog.data,draft.optString("category"),k);label(body,k.equals("Título")||rule.optBoolean("required")?k+" *":k,13,muted,true);gap(body,4);EditText edit=input(values.optString(k),k,k.equals("Notas"));typeInput(edit,rule);body.addView(edit);inputs.put(k,edit);gap(body,10);}
+        action(body,"+  Campo de esta ficha",false,()->{collect();askText("Nuevo campo","Nombre",name->{if(CollectorTools.hidden(name)||draft.optJSONObject("fields").has(name)||Arrays.asList(Catalog.COMMON).contains(name)){notice("Ese campo ya existe");return;}try{draft.optJSONObject("fields").put(name,"");editor();}catch(Exception e){error(e);}});});
         if(catalog.list().stream().anyMatch(o->o.optString("id").equals(draft.optString("id"))))action(body,"Eliminar registro",false,()->new AlertDialog.Builder(this).setTitle("Eliminar registro").setMessage("Se eliminará esta ficha y sus fotografías.").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(a,b)->{try{catalog.delete(draft.optString("id"));home();}catch(Exception e){error(e);}}).show());
         gap(root,8);action(root,"Guardar registro",true,this::saveDraft);
     }
     private void collect(){if(draft==null)return;try{JSONObject f=draft.getJSONObject("fields");for(Map.Entry<String,EditText> e:inputs.entrySet())f.put(e.getKey(),e.getValue().getText().toString().trim());if(stateInput!=null)f.put("Estado",stateInput.getSelectedItem().toString());}catch(JSONException e){throw new IllegalStateException(e);}}
     private void saveDraft(){collect();if(Catalog.title(draft).trim().isEmpty()){notice("Escribe un título");return;}
         Set<String> codes=Catalog.codes(draft);for(JSONObject other:catalog.list())if(!other.optString("id").equals(draft.optString("id"))&&!Collections.disjoint(codes,Catalog.codes(other))){new AlertDialog.Builder(this).setTitle("Posible duplicado").setMessage("Coincide un código con "+Catalog.title(other)+". ¿Guardar otro ejemplar?").setNegativeButton("Revisar",null).setPositiveButton("Guardar",(a,b)->persist()).show();return;}persist();}
-    private void persist(){try{catalog.save(draft);((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);home();notice("Registro guardado");}catch(Exception e){error(e);}}
+    private void persist(){try{for(JSONObject old:catalog.list())if(old.optString("id").equals(draft.optString("id"))&&CollectorTools.borrowed(old)!=CollectorTools.borrowed(draft)){throw new IOException("Usa Registrar préstamo o Registrar devolución en la ficha de detalle");}if(CollectorTools.borrowed(draft)&&catalog.list().stream().noneMatch(o->o.optString("id").equals(draft.optString("id"))))throw new IOException("Guarda primero la ficha y registra el préstamo desde el detalle");catalog.save(draft);((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);home();notice("Registro guardado");}catch(Exception e){error(e);}}
     private void confirmBack(){new AlertDialog.Builder(this).setTitle("Salir de la ficha").setMessage("Los cambios sin guardar se perderán.").setNegativeButton("Seguir editando",null).setPositiveButton("Salir",(a,b)->home()).show();}
     private void showPhotos(){
         photoStrip.removeAllViews();JSONArray pics=draft.optJSONArray("photos");label(photoStrip,"Fotografías  ·  "+pics.length()+"/12",14,muted,true);gap(photoStrip,8);
@@ -255,7 +256,7 @@ public class MainActivity extends Activity {
     private void manage(){
         screen="manage";base();heading("Administrar","Categorías y respaldo",this::home);LinearLayout p=scrolling();
         action(p,"+  Crear categoría",true,()->askText("Categoría nueva","Nombre",s->{try{if(s.equals("Todas")||catalog.cats().has(s))throw new IOException("La categoría ya existe");catalog.category(s,null);manage();}catch(Exception e){error(e);}}));
-        for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);label(p,cat,18,text,true);label(p,f.length()+" campos especializados",13,muted,false);action(p,"+ Campo de "+cat,false,()->askText("Campo para "+cat,"Nombre",s->{try{catalog.category(cat,s);manage();}catch(Exception e){error(e);}}));}
+        for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);action(p,cat+" · "+f.length()+" campos",false,()->fieldSettings(cat));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
         action(p,"Importar colección",true,this::importFile);
         action(p,"Respaldo completo .katalog",false,()->exportFile(EXPORT_KATALOG));
@@ -266,7 +267,62 @@ public class MainActivity extends Activity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.3.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.4.0  ·  Desarrollo",13,muted,false);
+    }
+    private void detail(JSONObject item){
+        screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
+        ImageView image=cover(item);image.setScaleType(ImageView.ScaleType.FIT_CENTER);p.addView(image,new LinearLayout.LayoutParams(-1,d(220)));gap(p,10);
+        action(p,"Editar ficha",true,()->open(item));
+        if(CollectorTools.borrowed(item))action(p,"Registrar devolución",true,()->new AlertDialog.Builder(this).setTitle("Confirmar devolución").setMessage(Catalog.title(item)).setNegativeButton("Cancelar",null).setPositiveButton("Devolver",(a,b)->change(item,n->CollectorTools.returned(n))).show());
+        else if(CollectorTools.owned(item))action(p,"Registrar préstamo",false,()->twoInputs("Préstamo","Persona","","Devolución prevista (AAAA-MM-DD, opcional)","",(person,due)->change(item,n->CollectorTools.loan(n,person,due))));
+        if(CollectorTools.readable(item))action(p,"Actualizar lectura",false,()->askText("Progreso de lectura","0–100 %",s->change(item,n->CollectorTools.reading(n,s))));
+        if(Arrays.asList("Deseado","Reservado").contains(Catalog.field(item,"Estado")))action(p,"Prioridad de adquisición",false,()->choose("Prioridad",Arrays.asList("Alta","Media","Baja"),s->change(item,n->n.getJSONObject("fields").put(CollectorTools.PRIORITY,s))));
+        action(p,"Registrar valoración",false,()->twoInputs("Valoración","Importe",Catalog.field(item,"Valor estimado"),"Moneda (ISO)",Catalog.field(item,"Moneda").isEmpty()?"MXN":Catalog.field(item,"Moneda"),(v,m)->change(item,n->CollectorTools.valuation(n,v,m.toUpperCase(Locale.ROOT)))));
+        JSONObject f=item.optJSONObject("fields");Iterator<String> keys=f.keys();while(keys.hasNext()){String k=keys.next(),v=f.optString(k);if(!CollectorTools.hidden(k)&&!v.isEmpty()){label(p,k,12,muted,true);label(p,v,16,text,false);gap(p,8);}}
+        for(String k:Arrays.asList(CollectorTools.LOANS,CollectorTools.VALUES)){try{JSONArray a=CollectorTools.history(item,k);if(a.length()==0)continue;label(p,k,20,accent,true);for(int i=a.length()-1;i>=0;i--){JSONObject h=a.getJSONObject(i);if(k.equals(CollectorTools.LOANS))label(p,h.optString("persona")+" · "+h.optString("inicio")+" → "+h.optString("devolución","En préstamo")+(h.optString("prevista").isEmpty()?"":" · prevista "+h.optString("prevista")),14,text,false);else label(p,h.optString("fecha")+" · "+h.optString("valor")+" "+h.optString("moneda"),14,text,false);gap(p,6);}}catch(Exception e){label(p,"No se pudo interpretar "+k,13,muted,false);}}
+    }
+    private interface ItemChange{void apply(JSONObject item)throws Exception;}
+    private void change(JSONObject item,ItemChange operation){try{JSONObject n=Catalog.copy(item);operation.apply(n);catalog.save(n);detail(n);notice("Ficha actualizada");}catch(Exception e){error(e);}}
+    private void twoInputs(String title,String hint1,String v1,String hint2,String v2,java.util.function.BiConsumer<String,String> submit){
+        LinearLayout p=col();p.setPadding(d(15),d(8),d(15),d(8));EditText a=input(v1,hint1,false),b=input(v2,hint2,false);label(p,hint1,13,muted,true);p.addView(a);gap(p,9);label(p,hint2,13,muted,true);p.addView(b);
+        new AlertDialog.Builder(this).setTitle(title).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->submit.accept(a.getText().toString().trim(),b.getText().toString().trim())).show();
+    }
+    private void collections(){
+        screen="collections";base();heading("Colecciones","Vistas dinámicas de tus fichas",this::home);LinearLayout p=scrolling();List<JSONObject> all=catalog.list();
+        collectionLink(p,"Lista de deseos",all,o->Arrays.asList("Deseado","Reservado").contains(Catalog.field(o,"Estado")));
+        collectionLink(p,"Préstamos activos",all,CollectorTools::borrowed);
+        collectionLink(p,"Lectura pendiente / en progreso",all,o->CollectorTools.readable(o)&&CollectorTools.owned(o)&&!Arrays.asList("Terminado","Leído").contains(Catalog.field(o,"Estado de lectura")));
+        collectionLink(p,"Sin carátula",all,o->o.optJSONArray("photos").length()==0);
+        collectionLink(p,"Favoritos (etiqueta favorito)",all,o->Arrays.asList(Catalog.field(o,"Etiquetas").toLowerCase(Locale.ROOT).split("[,; ]+")).contains("favorito"));
+        label(p,"Series y tomos",22,accent,true);gap(p,8);
+        for(CollectorTools.Series s:CollectorTools.series(all)){action(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition)+"\n"+s.summary(),false,()->collectionList(s.name,s.items));}
+        if(CollectorTools.series(all).isEmpty())label(p,"Completa Serie, Número / tomo y Total de tomos en las fichas.",14,muted,false);
+    }
+    private void collectionLink(LinearLayout p,String title,List<JSONObject> all,java.util.function.Predicate<JSONObject> test){List<JSONObject> selected=new ArrayList<>();for(JSONObject o:all)if(test.test(o))selected.add(o);if(title.equals("Lista de deseos"))selected.sort(Comparator.comparingInt(o->{String val=Catalog.field(o,CollectorTools.PRIORITY);return "Alta".equals(val)?0:"Media".equals(val)?1:"Baja".equals(val)?2:3;}));action(p,title+" · "+selected.size(),false,()->collectionList(title,selected));}
+    private void collectionList(String title,List<JSONObject> items){screen="collectionList";base();heading(title,items.size()+" fichas",this::collections);LinearLayout p=scrolling();for(JSONObject o:items){String extra=Catalog.field(o,"Número / tomo");String pri=Catalog.field(o,CollectorTools.PRIORITY);String person=Catalog.field(o,"Prestado a");action(p,Catalog.title(o)+(extra.isEmpty()?"":" · #"+extra)+(pri.isEmpty()?"":" · "+pri)+(person.isEmpty()?"":" · "+person),false,()->detail(o));}}
+    private void batch(){
+        List<JSONObject> all=filtered();if(all.isEmpty()){notice("No hay fichas en el filtro actual");return;}screen="batch";base();heading("Edición masiva","Selecciona fichas del filtro actual",this::home);LinearLayout p=scrolling();Set<String> ids=new LinkedHashSet<>();List<CheckBox> checks=new ArrayList<>();
+        pair(p,"Seleccionar todas",()->{for(CheckBox b:checks)b.setChecked(true);},"Quitar selección",()->{for(CheckBox b:checks)b.setChecked(false);});
+        for(JSONObject o:all){CheckBox box=new CheckBox(this);box.setText(Catalog.title(o)+" · "+o.optString("category"));box.setTextColor(text);box.setOnCheckedChangeListener((b,on)->{if(on)ids.add(o.optString("id"));else ids.remove(o.optString("id"));});p.addView(box);checks.add(box);}
+        action(root,"Cambiar campo seleccionado",true,()->{if(ids.isEmpty()){notice("Selecciona al menos una ficha");return;}choose("Campo a cambiar",Arrays.asList("Ubicación","Etiquetas","Conservación","Género","Idioma","Lugar de compra"),k->twoInputs("Editar "+ids.size()+" fichas","Nuevo valor de "+k,"","Escribe CONFIRMAR para aplicar","",(v,confirm)->{if(!confirm.equals("CONFIRMAR")){notice("No se aplicaron cambios");return;}try{catalog.updateMany(ids,k,v);home();notice(ids.size()+" fichas actualizadas");}catch(Exception e){error(e);}}));});
+    }
+    private void fieldSettings(String cat){
+        screen="fieldSettings";base();heading(cat,"Campos especializados · orden y validación",this::manage);LinearLayout p=scrolling();JSONArray a=catalog.cats().optJSONArray(cat);
+        for(int i=0;i<a.length();i++){final int index=i;String k=a.optString(i);JSONObject r=FieldRules.rule(catalog.data,cat,k);label(p,k+" · "+r.optString("type","Texto")+(r.optBoolean("required")?" *":""),17,text,true);pair(p,"↑ Subir",()->moveField(cat,index,-1),"↓ Bajar",()->moveField(cat,index,1));action(p,"Configurar "+k,false,()->ruleDialog(cat,k));}
+        action(p,"+ Campo especializado",true,()->askText("Nuevo campo","Nombre",k->{try{if(CollectorTools.hidden(k))throw new IOException("Nombre reservado");catalog.category(cat,k);fieldSettings(cat);}catch(Exception e){error(e);}}));
+    }
+    private void moveField(String cat,int index,int direction){try{catalog.reorder(cat,index,direction);fieldSettings(cat);}catch(Exception e){error(e);}}
+    private void ruleDialog(String cat,String field){
+        JSONObject old=FieldRules.rule(catalog.data,cat,field);LinearLayout p=col();p.setPadding(d(14),d(8),d(14),d(8));Spinner type=spinner(Arrays.asList(FieldRules.TYPES),old.optString("type","Texto"));p.addView(type);CheckBox req=new CheckBox(this);req.setText("Obligatorio");req.setTextColor(text);req.setChecked(old.optBoolean("required"));p.addView(req);List<String> opts=new ArrayList<>();JSONArray a=old.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)opts.add(a.optString(i));EditText values=input(String.join(", ",opts),"Opciones para Lista, separadas por comas",true);p.addView(values);
+        new AlertDialog.Builder(this).setTitle(field).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->{try{JSONObject rule=new JSONObject().put("type",type.getSelectedItem().toString()).put("required",req.isChecked());JSONArray ar=new JSONArray();for(String v:values.getText().toString().split(","))if(!v.trim().isEmpty())ar.put(v.trim());rule.put("options",ar);catalog.configure(cat,field,rule);fieldSettings(cat);}catch(Exception ex){error(ex);}}).show();
+    }
+    private void typeInput(EditText e,JSONObject r){
+        switch(r.optString("type")){
+            case "Número":e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);break;
+            case "Fecha ISO":e.setHint("AAAA-MM-DD");break;
+            case "URL":e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);break;
+            case "Sí / No":case "Lista":List<String> options=new ArrayList<>();if(!r.optBoolean("required"))options.add("— Sin valor —");if(r.optString("type").equals("Sí / No"))options.addAll(Arrays.asList("Sí","No"));else{JSONArray a=r.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)options.add(a.optString(i));}e.setFocusable(false);e.setOnClickListener(v->choose("Elegir opción",options,s->e.setText(s.equals("— Sin valor —")?"":s)));break;
+        }
     }
     private void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
     private void exportFile(int req){
@@ -411,7 +467,7 @@ public class MainActivity extends Activity {
             counts.merge(o.optString("category"),1,Integer::sum);states.merge(Catalog.field(o,"Estado"),1,Integer::sum);
             if(!Arrays.asList("Deseado","Reservado","Vendido").contains(Catalog.field(o,"Estado"))){
                 String currency=Catalog.field(o,"Moneda").trim().toUpperCase(Locale.ROOT);if(currency.isEmpty())currency="Sin moneda";
-                addMoney(prices,currency,Catalog.field(o,"Precio"));addMoney(values,currency,Catalog.field(o,"Valor estimado"));
+                addMoney(prices,currency,Catalog.field(o,"Precio"));addMoney(values,Catalog.field(o,"Moneda de valoración").isEmpty()?currency:Catalog.field(o,"Moneda de valoración"),Catalog.field(o,"Valor estimado"));
                 String s=Catalog.field(o,"Serie");if(!s.isEmpty()){String k=o.optString("category")+" · "+s+" · "+Catalog.field(o,"Edición");TreeSet<Integer> set=series.computeIfAbsent(k,x->new TreeSet<>());
                     try{int n=Integer.parseInt(Catalog.field(o,"Número / tomo"));if(n>0)set.add(n);}catch(Exception ignored){}try{int n=Integer.parseInt(Catalog.field(o,"Total de tomos"));if(n>0)totals.merge(k,n,Math::max);}catch(Exception ignored){}}
             }

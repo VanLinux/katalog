@@ -24,6 +24,9 @@ final class CatalogDb extends SQLiteOpenHelper {
     static void markInitialized(SQLiteDatabase db){
         ContentValues v=new ContentValues();v.put("key","initialized");v.put("value","1");db.insertOrThrow("metadata",null,v);
     }
+    static void putRules(SQLiteDatabase db, JSONObject rules){
+        ContentValues v=new ContentValues();v.put("key","categoryRules");v.put("value",rules.toString());db.insertWithOnConflict("metadata",null,v,SQLiteDatabase.CONFLICT_REPLACE);
+    }
     static void putCategory(SQLiteDatabase db,String name,JSONArray fields){
         ContentValues v=new ContentValues();v.put("name",name);v.put("fields",fields.toString());
         if(db.update("categories",v,"name=?",new String[]{name})==0)db.insertOrThrow("categories",null,v);
@@ -43,6 +46,6 @@ final class CatalogDb extends SQLiteOpenHelper {
             while(c.moveToNext()){JSONObject o=new JSONObject().put("id",c.getString(0)).put("category",c.getString(1)).put("fields",new JSONObject(c.getString(2))).put("updatedAt",c.getLong(3)).put("photos",new JSONArray());items.put(o);byId.put(c.getString(0),o);}
         }
         try(Cursor c=db.rawQuery("SELECT record_id,photo_id FROM record_photos ORDER BY record_id,position",null)){while(c.moveToNext())byId.get(c.getString(0)).getJSONArray("photos").put(c.getString(1));}
-        return new JSONObject().put("schema",1).put("categories",cats).put("items",items);
+        JSONObject out=new JSONObject().put("schema",1).put("categories",cats).put("items",items);try(Cursor c=db.rawQuery("SELECT value FROM metadata WHERE key='categoryRules'",null)){if(c.moveToFirst())out.put("categoryRules",new JSONObject(c.getString(0)));}return out;
     }
 }

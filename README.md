@@ -2,9 +2,11 @@
 
 Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.3.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.4.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Ficha de detalle, vistas dinámicas, series por categoría y edición, préstamos con devolución e historial, progreso de lectura, deseos priorizados, valoraciones históricas y edición masiva de campos descriptivos.
+- Campos especializados tipados, obligatorios y reordenables por categoría. Las reglas se incluyen en JSON, respaldo completo y CSV por ficha; al importar se conservan configuraciones de campo existentes.
 
 - Alta, edición, eliminación, búsqueda, filtros, orden y vista de lista o carátulas; cuadrícula adaptable.
 - Nueve categorías especializadas (libros, cómics, mangas, revistas, CD, vinilos, cassettes, películas y videojuegos).

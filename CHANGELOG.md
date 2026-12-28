@@ -1,4 +1,8 @@
 # Registro de cambios
+ 
+## 0.4.0
+
+- Detalles de ficha, series y tomos faltantes, vistas de deseos, lectura y préstamos; historial de préstamos y valoraciones, edición masiva y configuración de campos especializados con validación.
 
 ## 0.3.0 (desarrollo)
 - Respaldo portable ZIP y .katalog con manifiesto, fotografías independientes y verificación SHA-256.

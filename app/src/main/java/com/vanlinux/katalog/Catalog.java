@@ -35,7 +35,7 @@ final class Catalog {
                 while(keys.hasNext()){String name=keys.next();CatalogDb.putCategory(db,name,cats.getJSONArray(name));}
                 JSONArray items=source.getJSONArray("items");
                 for(int i=0;i<items.length();i++)CatalogDb.putRecord(db,localize(items.getJSONObject(i)));
-                CatalogDb.markInitialized(db);db.setTransactionSuccessful();
+                CatalogDb.putRules(db,FieldRules.rules(source));CatalogDb.markInitialized(db);db.setTransactionSuccessful();
             }finally{db.endTransaction();}
         }
         data=checked(CatalogDb.load(db));
@@ -80,7 +80,7 @@ final class Catalog {
             JSONArray pics=o.getJSONArray("photos"); if(pics.length()>12) throw new JSONException("Demasiadas fotografías");
             for(int p=0;p<pics.length();p++) if(!(pics.get(p) instanceof String)) throw new JSONException("Fotografía inválida");
         }
-        return j;
+        FieldRules.check(j);return j;
     }
     JSONObject cats() {return data.optJSONObject("categories");}
     JSONArray items(){return data.optJSONArray("items");}
@@ -93,12 +93,23 @@ final class Catalog {
     List<String> categories(){List<String> l=new ArrayList<>();cats().keys().forEachRemaining(l::add);return l;}
     void save(JSONObject item) throws Exception {
         if(title(item).trim().isEmpty()||!cats().has(item.getString("category")))throw new IOException("Registro inválido");
+        String cat=item.getString("category");JSONObject rules=FieldRules.rules(data).optJSONObject(cat);
+        if(rules!=null){Iterator<String> k=rules.keys();while(k.hasNext()){String name=k.next();FieldRules.validate(rules.getJSONObject(name),name,field(item,name));}}
         JSONArray a=item.getJSONArray("photos");if(a.length()>12)throw new IOException("Máximo: 12 fotos");
         for(int i=0;i<a.length();i++)if(!photos.exists(a.getString(i)))throw new IOException("Falta una fotografía");
         item.put("updatedAt",System.currentTimeMillis());
         db.beginTransaction();
         try{CatalogDb.putRecord(db,item);db.setTransactionSuccessful();}finally{db.endTransaction();}
         refresh();
+    }
+    void configure(String cat,String key,JSONObject rule)throws Exception{
+        FieldRules.validateRule(rule);JSONObject all=FieldRules.rules(data),fields=all.optJSONObject(cat);if(fields==null){fields=new JSONObject();all.put(cat,fields);}fields.put(key,rule);CatalogDb.putRules(db,all);refresh();
+    }
+    void reorder(String cat,int index,int direction)throws Exception{
+        JSONArray a=cats().getJSONArray(cat);List<String> fields=new ArrayList<>();for(int i=0;i<a.length();i++)fields.add(a.getString(i));int next=index+direction;if(next<0||next>=fields.size())return;Collections.swap(fields,index,next);CatalogDb.putCategory(db,cat,new JSONArray(fields));refresh();
+    }
+    void updateMany(Set<String> ids,String key,String value)throws Exception{
+        db.beginTransaction();try{for(JSONObject o:list())if(ids.contains(o.optString("id"))){JSONObject n=copy(o);FieldRules.validate(FieldRules.rule(data,n.optString("category"),key),key,value);n.getJSONObject("fields").put(key,value);n.put("updatedAt",System.currentTimeMillis());CatalogDb.putRecord(db,n);}db.setTransactionSuccessful();}finally{db.endTransaction();}refresh();
     }
     void delete(String id)throws Exception{
         db.delete("records","id=?",new String[]{id});refresh();
@@ -124,14 +135,15 @@ final class Catalog {
         LinkedHashSet<String> custom=new LinkedHashSet<>();
         for(String cat:categories()){JSONArray f=cats().optJSONArray(cat);for(int i=0;i<f.length();i++)custom.add(f.optString(i));}
         for(JSONObject o:list())o.optJSONObject("fields").keys().forEachRemaining(custom::add);
-        custom.removeAll(head);custom.removeAll(Arrays.asList("photos_json","category_fields_json","fields_json","updatedAt"));head.addAll(custom);
-        head.add("fields_json");if(includePhotos)head.add("photos_json");head.addAll(Arrays.asList("category_fields_json","updatedAt"));out.write(Csv.write(Collections.singletonList(head)));
+        custom.removeAll(head);custom.removeAll(Arrays.asList("photos_json","category_fields_json","category_rules_json","fields_json","updatedAt"));head.addAll(custom);
+        head.add("fields_json");if(includePhotos)head.add("photos_json");head.addAll(Arrays.asList("category_fields_json","category_rules_json","updatedAt"));out.write(Csv.write(Collections.singletonList(head)));
         for(JSONObject o:list()){
             List<String> r=new ArrayList<>();
             for(String k:head) switch(k) {
                 case "id":case "category":case "updatedAt":r.add(o.optString(k));break;
                 case "fields_json":r.add(o.optJSONObject("fields").toString());break;
                 case "photos_json":{JSONArray a=o.optJSONArray("photos"),portable=new JSONArray();for(int i=0;i<a.length();i++)portable.put(photos.base64(a.getString(i)));r.add(portable.toString());break;}
+                case "category_rules_json":{JSONObject rules=FieldRules.rules(data).optJSONObject(o.optString("category"));r.add(rules==null?"{}":rules.toString());break;}
                 case "category_fields_json":r.add(cats().optJSONArray(o.optString("category")).toString());break;
                 default:r.add(field(o,k));
             }out.write(Csv.write(Collections.singletonList(r)));
@@ -139,7 +151,7 @@ final class Catalog {
         out.flush();
     }
     void writeJson(Writer out)throws Exception {
-        out.write("{\"schema\":1,\"categories\":");out.write(cats().toString());out.write(",\"items\":[");
+        out.write("{\"schema\":1,\"categories\":");out.write(cats().toString());out.write(",\"categoryRules\":");out.write(FieldRules.rules(data).toString());out.write(",\"items\":[");
         boolean first=true;for(JSONObject item:list()){
             if(!first)out.write(",");first=false;
             JSONObject metadata=copy(item);JSONArray refs=metadata.getJSONArray("photos");metadata.remove("photos");
@@ -172,6 +184,9 @@ final class Catalog {
                     if(a!=null)for(int i=0;i<a.length();i++)all.add(a.getString(i));for(int i=0;i<b.length();i++)all.add(b.getString(i));
                     CatalogDb.putCategory(db,cat,new JSONArray(all));
                 }
+                JSONObject rules=FieldRules.rules(data),incomingRules=FieldRules.rules(incoming);Iterator<String> rc=incomingRules.keys();
+                while(rc.hasNext()){String cat=rc.next();JSONObject current=rules.optJSONObject(cat),otherRules=incomingRules.getJSONObject(cat);if(current==null){current=new JSONObject();rules.put(cat,current);}Iterator<String> keys2=otherRules.keys();while(keys2.hasNext()){String k=keys2.next();if(!current.has(k))current.put(k,otherRules.getJSONObject(k));}}
+                CatalogDb.putRules(db,rules);
                 for(ImportPlanner.Entry entry:plan.entries){
                     if(entry.action==ImportPlanner.Action.SKIP)continue;
                     JSONObject item=references?entry.item:localize(entry.item,created);
