@@ -35,6 +35,8 @@ dependencies {
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     implementation 'androidx.core:core:1.13.1'
     implementation "androidx.biometric:biometric:1.1.0"
+    // AndroidX biometric transitively requests older JDK extension modules; align Kotlin runtimes.
+    implementation platform("org.jetbrains.kotlin:kotlin-bom:1.8.22")
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }
