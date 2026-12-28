@@ -1,7 +1,8 @@
 name: Official Katalog release
 on:
   # The first 1.0.0 publication is explicitly initiated by adding this
-  # workflow. Future versions are published with workflow_dispatch.
+  # workflow. The release must pass the Debian/XDG upgrade check.
+  # Future versions are published with workflow_dispatch.
   push:
     branches: [main]
     paths:

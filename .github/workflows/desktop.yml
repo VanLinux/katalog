@@ -55,7 +55,14 @@ jobs:
           jpackage --type deb --name Katalog --vendor VanLinux --app-version "$VERSION" --app-image desktop/package/Katalog --dest desktop/installers --linux-package-name katalog-vanlinux --linux-app-release 1 --linux-app-category utils --linux-shortcut
           mapfile -t packages < <(find desktop/installers -maxdepth 1 -name '*.deb')
           [[ "${#packages[@]}" == 1 ]]
-          mv "${packages[0]}" "Katalog-$VERSION-Linux-amd64.deb"
+          # jpackage's postinst uses xdg-desktop-menu. Ship the harmless
+          # standard directories in the payload so minimal/headless Debian
+          # systems do not fail configuration because they are absent.
+          stage=$(mktemp -d)
+          trap 'rm -rf "$stage"' EXIT
+          dpkg-deb -R "${packages[0]}" "$stage"
+          install -d "$stage/usr/share/applications" "$stage/usr/share/desktop-directories" "$stage/etc/xdg/menus/applications-merged" "$stage/usr/share/icons/hicolor"
+          dpkg-deb --root-owner-group --build "$stage" "Katalog-$VERSION-Linux-amd64.deb"
           dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package Version Architecture
           [[ "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package)" == katalog-vanlinux ]]
           [[ "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Architecture)" == amd64 ]]
@@ -73,7 +80,7 @@ jobs:
           mkdir -p "$fixture/DEBIAN" "$fixture/opt/katalog-vanlinux"
           printf 'Package: katalog-vanlinux\nVersion: 0.0.1\nArchitecture: amd64\nMaintainer: CI <ci@example.invalid>\nDescription: Katalog upgrade test fixture\n' > "$fixture/DEBIAN/control"
           echo fixture > "$fixture/opt/katalog-vanlinux/old-fixture"
-          dpkg-deb --build "$fixture" "$RUNNER_TEMP/katalog-old.deb"
+          dpkg-deb --root-owner-group --build "$fixture" "$RUNNER_TEMP/katalog-old.deb"
           export XDG_DATA_HOME="$RUNNER_TEMP/katalog-user-test"
           mkdir -p "$XDG_DATA_HOME/katalog-desktop"
           printf 'catalogue sentinel' > "$XDG_DATA_HOME/katalog-desktop/catalog.json"
