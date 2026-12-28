@@ -165,6 +165,7 @@ public class MainActivity extends Activity {
         heading("Ficha",draft.optString("category"),this::confirmBack);LinearLayout body=scrolling();
         photoStrip=col();body.addView(photoStrip);showPhotos();pair(body,"Tomar foto",this::camera,"Elegir imagen",this::pick);
         pair(body,"Escanear código",this::scan,"Consultar ISBN",this::askIsbn);
+        action(body,"Buscar metadatos",true,this::metadata);
         JSONObject values=draft.optJSONObject("fields");LinkedHashSet<String> fields=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));
         JSONArray template=catalog.cats().optJSONArray(draft.optString("category"));for(int i=0;template!=null&&i<template.length();i++)fields.add(template.optString(i));
         values.keys().forEachRemaining(fields::add);
@@ -252,6 +253,55 @@ public class MainActivity extends Activity {
             if(cover&&roomForPhoto())task("Descargando carátula…",()->catalog.photos.store(BookLookup.cover(result.isbn)),ref->{draft.optJSONArray("photos").put(ref);showPhotos();});
         }catch(Exception e){error(e);}
     }
+    private void metadata(){
+        collect();String cat=draft.optString("category");List<String> providers=new ArrayList<>();
+        if(Arrays.asList("CD","Vinilos","Cassettes").contains(cat))providers.addAll(Arrays.asList(MetadataSearch.MUSIC,"Discogs (sitio web)"));
+        else providers.addAll(Arrays.asList(MetadataSearch.OL,MetadataSearch.GOOGLE));
+        if(!providers.contains(MetadataSearch.MUSIC))providers.add(MetadataSearch.MUSIC);
+        if(!providers.contains(MetadataSearch.OL))providers.add(MetadataSearch.OL);
+        if(!providers.contains(MetadataSearch.GOOGLE))providers.add(MetadataSearch.GOOGLE);
+        if(!providers.contains("Discogs (sitio web)"))providers.add("Discogs (sitio web)");
+        choose("Buscar metadatos",providers,this::metadataQuery);
+    }
+    private void metadataQuery(String provider){
+        LinearLayout p=col();p.setPadding(d(18),d(8),d(18),d(8));
+        label(p,"Se enviarán únicamente los criterios que confirmes al proveedor "+provider+".",13,muted,false);gap(p,8);
+        EditText title=input(Catalog.title(draft),"Título",false),artist=input(Catalog.field(draft,"Autor / artista"),"Autor / artista (opcional)",false);
+        String code=Catalog.field(draft,IDENTIFIER);if(code.isEmpty()&&!MetadataSearch.MUSIC.equals(provider))code=Catalog.field(draft,"ISBN-13");
+        EditText identifier=input(code,MetadataSearch.MUSIC.equals(provider)||provider.startsWith("Discogs")?"Código de barras (opcional)":"ISBN (opcional)",false);
+        label(p,"Título",13,muted,true);p.addView(title);gap(p,8);label(p,"Autor / artista",13,muted,true);p.addView(artist);gap(p,8);label(p,"Código — si se indica, tiene prioridad",13,muted,true);p.addView(identifier);gap(p,8);
+        EditText key=input("","Clave API de Google Books",false);key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);if(MetadataSearch.GOOGLE.equals(provider)){label(p,"Clave de tu proyecto de Google Cloud. No se guarda ni exporta.",13,muted,false);p.addView(key);}
+        ScrollView scroll=new ScrollView(this);scroll.addView(p);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(provider).setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
+        dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
+            String t=title.getText().toString().trim(),a=artist.getText().toString().trim(),c=identifier.getText().toString().trim(),k=key.getText().toString().trim();
+            if(t.isEmpty()&&c.isEmpty()){title.setError("Indica un título o código");return;}
+            if(MetadataSearch.GOOGLE.equals(provider)&&k.isEmpty()){key.setError("Introduce tu clave API");return;}
+            dlg.dismiss();
+            if(provider.startsWith("Discogs")){try{String q=c.isEmpty()?(t+" "+a).trim():c;startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.discogs.com/search/?type=release&q="+MetadataSearch.encode(q))));notice("Consulta Discogs y registra los datos de tu edición manualmente");}catch(Exception ex){error(ex);}return;}
+            task("Buscando en "+provider+"…",()->MetadataSearch.search(provider,t,a,c,k),found->metadataResults(provider,found));
+        }));dlg.show();
+    }
+    private void metadataResults(String provider,List<MetadataSearch.Result> found){
+        if(found.isEmpty()){notice("No se encontraron resultados en "+provider);return;}
+        String[] labels=new String[found.size()];for(int i=0;i<found.size();i++)labels[i]=found.get(i).description();
+        new AlertDialog.Builder(this).setTitle("Seleccionar resultado · "+provider).setItems(labels,(x,y)->metadataPreview(found.get(y))).setNegativeButton("Cancelar",null).setNeutralButton("Buscar de nuevo",(x,y)->metadataQuery(provider)).show();
+    }
+    private void metadataPreview(MetadataSearch.Result result){
+        LinearLayout p=col();p.setPadding(d(18),d(8),d(18),d(8));label(p,result.provider,13,muted,true);
+        if(!result.source.isEmpty()){TextView link=button("Consultar ficha original",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(result.source)));}catch(Exception e){error(e);}});p.addView(link);}
+        for(Map.Entry<String,String> e:result.fields.entrySet()){String current=Catalog.field(draft,e.getKey());label(p,e.getKey(),12,muted,true);label(p,e.getValue()+(current.isEmpty()||current.equals(e.getValue())?"":"\nActual: "+current),15,text,false);gap(p,7);}
+        CheckBox cover=new CheckBox(this);cover.setText("Intentar descargar la carátula de esta edición");cover.setTextColor(text);cover.setEnabled(!result.cover.isEmpty()&&draft.optJSONArray("photos").length()<12);cover.setChecked(cover.isEnabled()&&draft.optJSONArray("photos").length()==0);if(!result.cover.isEmpty())p.addView(cover);
+        label(p,"Verifica edición, formato e identificadores. Los datos externos pueden estar incompletos.",13,muted,false);
+        ScrollView scroll=new ScrollView(this);scroll.addView(p);
+        new AlertDialog.Builder(this).setTitle("Revisar antes de incorporar").setView(scroll).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(x,y)->applyMetadata(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(x,y)->applyMetadata(result,false,cover.isEnabled()&&cover.isChecked())).show();
+    }
+    private void applyMetadata(MetadataSearch.Result result,boolean replace,boolean cover){
+        try{collect();JSONObject fields=draft.getJSONObject("fields");for(Map.Entry<String,String> e:result.fields.entrySet())if(replace||fields.optString(e.getKey()).trim().isEmpty())fields.put(e.getKey(),e.getValue());
+            fields.put("Fuente de metadatos",result.provider);if(!result.source.isEmpty())fields.put("Referencia de metadatos",result.source);editor();
+            if(cover&&roomForPhoto())task("Descargando carátula…",()->catalog.photos.store(MetadataSearch.cover(result)),ref->{draft.optJSONArray("photos").put(ref);showPhotos();});
+        }catch(Exception e){error(e);}
+    }
     private void askText(String title,String hint,java.util.function.Consumer<String> next){EditText e=input("",hint,false);AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Aceptar",null).create();dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String s=e.getText().toString().trim();if(s.isEmpty()){e.setError("Escribe un nombre");return;}dlg.dismiss();next.accept(s);}));dlg.show();}
     private void manage(){
         screen="manage";base();heading("Administrar","Categorías y respaldo",this::home);LinearLayout p=scrolling();
@@ -267,7 +317,7 @@ public class MainActivity extends Activity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.4.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.5.0  ·  Desarrollo",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();

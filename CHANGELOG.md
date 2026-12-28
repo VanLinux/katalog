@@ -1,5 +1,9 @@
 # Registro de cambios
  
+## 0.5.0
+
+- Búsqueda por título, autor, ISBN o código de barras en Open Library, Google Books y MusicBrainz, selección de resultados, vista previa, fuente de metadatos y carátula opcional. Discogs se abre en su sitio web; las búsquedas de cómics y manga aprovechan las fuentes bibliográficas.
+ 
 ## 0.4.0
 
 - Detalles de ficha, series y tomos faltantes, vistas de deseos, lectura y préstamos; historial de préstamos y valoraciones, edición masiva y configuración de campos especializados con validación.
