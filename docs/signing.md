@@ -31,3 +31,9 @@ También se puede compilar localmente asignando las cuatro variables `KATALOG_KE
 ## 3. Instalar
 
 Los APK de depuración previos pueden tener una firma distinta. Exporta primero un respaldo .katalog (o JSON en versiones anteriores) y comprueba que está disponible fuera del almacenamiento privado de la app. Si Android rechaza instalar sobre la versión previa, desinstalará sus datos al quitarla: conserva el respaldo, instala la nueva versión firmada y luego importa el archivo. En adelante, usa siempre la misma clave y alias y un versionCode creciente.
+
+## Mejoras desde 0.7.0
+
+El workflow ahora ejecuta las pruebas y lint antes de generar el APK firmado. El artefacto incluye `Katalog-VERSIÓN-signed.apk`, `SHA256SUMS.txt` y `signer.txt` con la huella pública del certificado. El usuario puede comprobar que conserva la misma huella de certificado en cada versión. La clave y las contraseñas nunca se incluyen en el artefacto.
+
+Al ejecutar manualmente **Signed Android APK**, la opción **publish** es falsa por defecto. Si el propietario selecciona true desde main y el repositorio autoriza escritura de Releases al workflow, se publicará un pre-release verificado con dichos tres archivos. El proceso se detiene si ya existe el lanzamiento o la etiqueta de esa versión; no sobrescribe versiones anteriores ni cambia la clave de firma. La aplicación podrá localizarlo mediante Buscar actualizaciones. Verifica el APK y su huella antes de distribuirlo. No se ha creado una clave permanente ni configurado los secretos por ti.

@@ -2,9 +2,11 @@
 
 Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.6.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.7.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Protección opcional mediante PIN local de 6–12 dígitos, biometría fuerte de Android, bloqueo manual y después de salir, espera progresiva tras errores y protección de pantalla. No cifra la base SQLite ni los respaldos.
+- Comprobación manual de versiones en GitHub Releases y compilaciones de prueba en Actions. Flujo de firma permanente del propietario con verificación de APK, huella de certificado, SHA-256 y publicación opcional como pre-release.
 - Filtros combinados: categorías y estados múltiples, autor, género, etiquetas, ubicación, campos personalizados, año, fecha y precio de adquisición (por moneda), portada y lectura. Búsqueda sin distinguir acentos, términos en cualquier orden y equivalencias ISBN.
 - Panel estadístico para el catálogo completo o el filtro activo: composición, estados, ejemplares, lectura, adquisiciones mensuales, importes por moneda y gráfica de valoraciones históricas. Reportes HTML imprimible, indicadores CSV e inventario CSV; sin fotografías ni notas privadas.
 - Inicio compacto y cuadrícula adaptable; opciones de orden adicionales y edición masiva desde el menú de vista.

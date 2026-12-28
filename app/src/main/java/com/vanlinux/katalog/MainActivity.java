@@ -21,9 +21,19 @@ import org.json.*;
 import java.io.*;
 import java.util.*;
 
-public class MainActivity extends Activity {
+public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40;
     private Catalog catalog;
+    private AppLock appLock;
+    private Dialog lockDialog;
+    private TextView gateMessage,gateSubmit;
+    private boolean locked,stopped,resumed,pinBusy,biometricBusy,gateWaiting;
+    private long stoppedAt=-1;
+    private Bundle initialState;
+    private androidx.biometric.BiometricPrompt biometricPrompt;
+    private final Handler gateHandler=new Handler(Looper.getMainLooper());
+    private final Runnable gateTick=this::tickGate;
+    private final ArrayDeque<Runnable> pending=new ArrayDeque<>();
     private static final String IDENTIFIER="Identificador (ISBN / ISSN / EAN / UPC)";
     private File captureFile;
     private boolean busy;
@@ -41,8 +51,12 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
-        dark=getPreferences(0).getBoolean("dark",true);grid=getPreferences(0).getBoolean("grid",true);
-        colors();
+        dark=getPreferences(0).getBoolean("dark",true);grid=getPreferences(0).getBoolean("grid",true);colors();
+        appLock=new AppLock(this);applySecurityWindow();makeBiometricPrompt();
+        if(appLock.enabled()){locked=true;initialState=state;base();label(root,"katalog",30,green,true);}
+        else initializeCatalog(state);
+    }
+    private void initializeCatalog(Bundle state){
         try {
             catalog=new Catalog(this);
             if(state!=null){query=state.getString("searchQuery","");sort=state.getString("sort","Recientes");statsFiltered=state.getBoolean("statsFiltered");reportFiltered=state.getBoolean("reportFiltered");try{advanced=CatalogFilter.fromJson(new JSONObject(state.getString("advanced","{}")));}catch(Exception ignored){advanced=new CatalogFilter();}}
@@ -56,22 +70,23 @@ public class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
+        if(catalog==null&&initialState!=null){for(String k:Arrays.asList("searchQuery","sort","advanced","draft","capture")){String v=initialState.getString(k);if(v!=null)b.putString(k,v);}b.putBoolean("statsFiltered",initialState.getBoolean("statsFiltered"));b.putBoolean("reportFiltered",initialState.getBoolean("reportFiltered"));return;}
         b.putString("searchQuery",query);b.putString("sort",sort);b.putBoolean("statsFiltered",statsFiltered);b.putBoolean("reportFiltered",reportFiltered);try{b.putString("advanced",advanced.toJson().toString());}catch(Exception ignored){}
         if(draft!=null&&screen.equals("editor")){collect();b.putString("draft",draft.toString());}
         if(captureFile!=null)b.putString("capture",captureFile.getAbsolutePath());
     }
-    @Override protected void onDestroy(){if(catalog!=null&&!busy)catalog.close();super.onDestroy();}
+    @Override protected void onDestroy(){gateHandler.removeCallbacks(gateTick);if(lockDialog!=null)lockDialog.dismiss();if(catalog!=null&&!busy)catalog.close();super.onDestroy();}
     private <T> void task(String title,Callable<T> operation,java.util.function.Consumer<T> completed){
         if(busy){notice("Espera a que termine la operación");return;}
-        busy=true;ProgressDialog progress=new ProgressDialog(this);progress.setMessage(title);progress.setCancelable(false);progress.show();
+        busy=true;ProgressDialog progress=new ProgressDialog(this);progress.setMessage(title);progress.setCancelable(false);if(appLock!=null&&appLock.enabled()&&progress.getWindow()!=null)progress.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);progress.show();
         new Thread(()->{
             T value=null;Exception failure=null;
             try{value=operation.call();}catch(Exception e){failure=e;}
             final T result=value;final Exception err=failure;
-            runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(catalog!=null)catalog.close();return;}progress.dismiss();if(err!=null)error(err);else completed.accept(result);});
+            runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(catalog!=null)catalog.close();return;}progress.dismiss();afterUnlock(()->{if(err!=null){applySecurityWindow();error(err);}else completed.accept(result);});});
         },"katalog-worker").start();
     }
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(catalog!=null&&screen.equals("home"))home();else if(catalog!=null&&screen.equals("stats"))stats();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(!locked&&catalog!=null&&screen.equals("home"))home();else if(!locked&&catalog!=null&&screen.equals("stats"))stats();}
     private int d(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private int c(String s){return Color.parseColor(s);}
     private void colors(){
@@ -110,10 +125,16 @@ public class MainActivity extends Activity {
         EditText e=new EditText(this);e.setTextColor(text);e.setHintTextColor(muted);e.setTextSize(16);e.setHint(hint);e.setBackground(shape(surface,10));e.setPadding(d(12),d(10),d(12),d(10));e.setMinHeight(d(48));e.setSingleLine(!multiline);if(multiline)e.setMinLines(3);e.setText(value);return e;
     }
     private void choose(String title,List<String> choices,java.util.function.Consumer<String> next){
-        new AlertDialog.Builder(this).setTitle(title).setItems(choices.toArray(new String[0]),(dlg,idx)->next.accept(choices.get(idx))).setNegativeButton("Cancelar",null).show();
+        secureDialog().setTitle(title).setItems(choices.toArray(new String[0]),(dlg,idx)->next.accept(choices.get(idx))).setNegativeButton("Cancelar",null).show();
+    }
+    private AlertDialog.Builder secureDialog(){
+        return new AlertDialog.Builder(this){
+            @Override public AlertDialog create(){AlertDialog dlg=super.create();if(appLock!=null&&appLock.enabled()&&dlg.getWindow()!=null)dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);return dlg;}
+            @Override public AlertDialog show(){AlertDialog dlg=super.show();if(appLock!=null&&appLock.enabled()&&dlg.getWindow()!=null)dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);return dlg;}
+        };
     }
     private void notice(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
-    private void error(Exception e){new AlertDialog.Builder(this).setTitle("No se pudo completar").setMessage(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()).setPositiveButton("Aceptar",null).show();}
+    private void error(Exception e){secureDialog().setTitle("No se pudo completar").setMessage(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()).setPositiveButton("Aceptar",null).show();}
     private void home(){
         screen="home";draft=null;pageLimit=48;base();
         LinearLayout top=row();TextView title=label(top,"katalog",30,text,true);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
@@ -177,14 +198,14 @@ public class MainActivity extends Activity {
         for(String k:fields){if(CollectorTools.hidden(k))continue;if("Estado".equals(k)){label(body,k,13,muted,true);stateInput=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Catalog.STATES);stateInput.setAdapter(a);int pos=Arrays.asList(Catalog.STATES).indexOf(values.optString(k));stateInput.setSelection(Math.max(0,pos));stateInput.setBackground(shape(surface,10));body.addView(stateInput,new LinearLayout.LayoutParams(-1,d(48)));gap(body,10);continue;}
             JSONObject rule=FieldRules.rule(catalog.data,draft.optString("category"),k);label(body,k.equals("Título")||rule.optBoolean("required")?k+" *":k,13,muted,true);gap(body,4);EditText edit=input(values.optString(k),k,k.equals("Notas"));typeInput(edit,rule);body.addView(edit);inputs.put(k,edit);gap(body,10);}
         action(body,"+  Campo de esta ficha",false,()->{collect();askText("Nuevo campo","Nombre",name->{if(CollectorTools.hidden(name)||draft.optJSONObject("fields").has(name)||Arrays.asList(Catalog.COMMON).contains(name)){notice("Ese campo ya existe");return;}try{draft.optJSONObject("fields").put(name,"");editor();}catch(Exception e){error(e);}});});
-        if(catalog.list().stream().anyMatch(o->o.optString("id").equals(draft.optString("id"))))action(body,"Eliminar registro",false,()->new AlertDialog.Builder(this).setTitle("Eliminar registro").setMessage("Se eliminará esta ficha y sus fotografías.").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(a,b)->{try{catalog.delete(draft.optString("id"));home();}catch(Exception e){error(e);}}).show());
+        if(catalog.list().stream().anyMatch(o->o.optString("id").equals(draft.optString("id"))))action(body,"Eliminar registro",false,()->secureDialog().setTitle("Eliminar registro").setMessage("Se eliminará esta ficha y sus fotografías.").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(a,b)->{try{catalog.delete(draft.optString("id"));home();}catch(Exception e){error(e);}}).show());
         gap(root,8);action(root,"Guardar registro",true,this::saveDraft);
     }
     private void collect(){if(draft==null)return;try{JSONObject f=draft.getJSONObject("fields");for(Map.Entry<String,EditText> e:inputs.entrySet())f.put(e.getKey(),e.getValue().getText().toString().trim());if(stateInput!=null)f.put("Estado",stateInput.getSelectedItem().toString());}catch(JSONException e){throw new IllegalStateException(e);}}
     private void saveDraft(){collect();if(Catalog.title(draft).trim().isEmpty()){notice("Escribe un título");return;}
-        Set<String> codes=Catalog.codes(draft);for(JSONObject other:catalog.list())if(!other.optString("id").equals(draft.optString("id"))&&!Collections.disjoint(codes,Catalog.codes(other))){new AlertDialog.Builder(this).setTitle("Posible duplicado").setMessage("Coincide un código con "+Catalog.title(other)+". ¿Guardar otro ejemplar?").setNegativeButton("Revisar",null).setPositiveButton("Guardar",(a,b)->persist()).show();return;}persist();}
+        Set<String> codes=Catalog.codes(draft);for(JSONObject other:catalog.list())if(!other.optString("id").equals(draft.optString("id"))&&!Collections.disjoint(codes,Catalog.codes(other))){secureDialog().setTitle("Posible duplicado").setMessage("Coincide un código con "+Catalog.title(other)+". ¿Guardar otro ejemplar?").setNegativeButton("Revisar",null).setPositiveButton("Guardar",(a,b)->persist()).show();return;}persist();}
     private void persist(){try{for(JSONObject old:catalog.list())if(old.optString("id").equals(draft.optString("id"))&&CollectorTools.borrowed(old)!=CollectorTools.borrowed(draft)){throw new IOException("Usa Registrar préstamo o Registrar devolución en la ficha de detalle");}if(CollectorTools.borrowed(draft)&&catalog.list().stream().noneMatch(o->o.optString("id").equals(draft.optString("id"))))throw new IOException("Guarda primero la ficha y registra el préstamo desde el detalle");catalog.save(draft);((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(root.getWindowToken(),0);home();notice("Registro guardado");}catch(Exception e){error(e);}}
-    private void confirmBack(){new AlertDialog.Builder(this).setTitle("Salir de la ficha").setMessage("Los cambios sin guardar se perderán.").setNegativeButton("Seguir editando",null).setPositiveButton("Salir",(a,b)->home()).show();}
+    private void confirmBack(){secureDialog().setTitle("Salir de la ficha").setMessage("Los cambios sin guardar se perderán.").setNegativeButton("Seguir editando",null).setPositiveButton("Salir",(a,b)->home()).show();}
     private void showPhotos(){
         photoStrip.removeAllViews();JSONArray pics=draft.optJSONArray("photos");label(photoStrip,"Fotografías  ·  "+pics.length()+"/12",14,muted,true);gap(photoStrip,8);
         if(pics.length()==0){TextView t=label(photoStrip,"Sin carátula",20,muted,false);t.setGravity(Gravity.CENTER);t.setBackground(shape(surface,10));t.setHeight(d(125));}
@@ -203,7 +224,7 @@ public class MainActivity extends Activity {
     private void previewPhoto(String ref){
         Bitmap b=catalog.photos.preview(ref,false);if(b==null){notice("Imagen no disponible");return;}
         ImageView view=new ImageView(this);view.setScaleType(ImageView.ScaleType.FIT_CENTER);view.setAdjustViewBounds(true);view.setImageBitmap(b);
-        new AlertDialog.Builder(this).setView(view).setPositiveButton("Cerrar",null).show();
+        secureDialog().setView(view).setPositiveButton("Cerrar",null).show();
     }
     private boolean roomForPhoto(){if(draft.optJSONArray("photos").length()>=12){notice("Máximo: 12 fotografías");return false;}return true;}
     private void camera(){
@@ -218,7 +239,7 @@ public class MainActivity extends Activity {
             startActivityForResult(i,CAMERA);
         }catch(Exception e){if(captureFile!=null)captureFile.delete();captureFile=null;error(e);}
     }
-    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==60&&draft!=null){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)camera();else notice("Permiso de cámara no concedido");}}
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==60)afterUnlock(()->{if(draft!=null){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)camera();else notice("Permiso de cámara no concedido");}});}
     private void pick(){if(!roomForPhoto())return;collect();Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}
     private void addPhotoUri(Uri uri,File temporary){
         if(!roomForPhoto())return;
@@ -231,14 +252,14 @@ public class MainActivity extends Activity {
     private void scanned(String code){
         if(code==null||code.trim().isEmpty())return;String isbn=Isbn.canonical(code);
         try{collect();draft.getJSONObject("fields").put(IDENTIFIER,code);editor();
-            if(isbn!=null)new AlertDialog.Builder(this).setTitle("ISBN detectado").setMessage(isbn+"\n¿Consultar Open Library? Se enviará únicamente el ISBN al servicio.").setNegativeButton("Solo guardar código",null).setPositiveButton("Consultar",(a,b)->lookup(isbn)).show();
+            if(isbn!=null)secureDialog().setTitle("ISBN detectado").setMessage(isbn+"\n¿Consultar Open Library? Se enviará únicamente el ISBN al servicio.").setNegativeButton("Solo guardar código",null).setPositiveButton("Consultar",(a,b)->lookup(isbn)).show();
             else notice("Código registrado. Puedes completar los datos manualmente.");
         }catch(Exception e){error(e);}
     }
     private void askIsbn(){
         collect();String current=Catalog.field(draft,IDENTIFIER);if(current.isEmpty())current=Catalog.field(draft,"ISBN-13");if(current.isEmpty())current=Catalog.field(draft,"ISBN-10");
         EditText e=input(current,"ISBN-10 o ISBN-13",false);
-        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Consultar Open Library").setMessage("Se enviará únicamente el ISBN introducido al servicio.").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
+        AlertDialog dlg=secureDialog().setTitle("Consultar Open Library").setMessage("Se enviará únicamente el ISBN introducido al servicio.").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
         dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{String isbn=Isbn.canonical(e.getText().toString());if(isbn==null){e.setError("ISBN inválido");return;}dlg.dismiss();try{draft.getJSONObject("fields").put(IDENTIFIER,isbn);editor();lookup(isbn);}catch(Exception ex){error(ex);}}));dlg.show();
     }
     private void lookup(String code){
@@ -247,7 +268,7 @@ public class MainActivity extends Activity {
             StringBuilder details=new StringBuilder();for(Map.Entry<String,String> e:result.fields.entrySet())details.append(e.getKey()).append(": ").append(e.getValue()).append("\n");
             LinearLayout box=col();box.setPadding(d(20),d(8),d(20),d(8));TextView t=new TextView(this);t.setText(details.toString());box.addView(t);
             CheckBox cover=new CheckBox(this);cover.setText("Añadir carátula de Open Library");cover.setChecked(result.hasCover&&draft.optJSONArray("photos").length()==0);cover.setEnabled(result.hasCover&&draft.optJSONArray("photos").length()<12);if(result.hasCover)box.addView(cover);
-            new AlertDialog.Builder(this).setTitle("Información encontrada").setView(box).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(a,b)->applyBook(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(a,b)->applyBook(result,false,cover.isEnabled()&&cover.isChecked())).show();
+            secureDialog().setTitle("Información encontrada").setView(box).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(a,b)->applyBook(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(a,b)->applyBook(result,false,cover.isEnabled()&&cover.isChecked())).show();
         });
     }
     private void applyBook(BookLookup.Result result,boolean replace,boolean cover){
@@ -277,7 +298,7 @@ public class MainActivity extends Activity {
         label(p,"Título",13,muted,true);p.addView(title);gap(p,8);label(p,"Autor / artista",13,muted,true);p.addView(artist);gap(p,8);label(p,"Código — si se indica, tiene prioridad",13,muted,true);p.addView(identifier);gap(p,8);
         EditText key=input("","Clave API de Google Books",false);key.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);if(MetadataSearch.GOOGLE.equals(provider)){label(p,"Clave de tu proyecto de Google Cloud. No se guarda ni exporta.",13,muted,false);p.addView(key);}
         ScrollView scroll=new ScrollView(this);scroll.addView(p);
-        AlertDialog dlg=new AlertDialog.Builder(this).setTitle(provider).setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
+        AlertDialog dlg=secureDialog().setTitle(provider).setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
         dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{
             String t=title.getText().toString().trim(),a=artist.getText().toString().trim(),c=identifier.getText().toString().trim(),k=key.getText().toString().trim();
             if(t.isEmpty()&&c.isEmpty()){title.setError("Indica un título o código");return;}
@@ -290,7 +311,7 @@ public class MainActivity extends Activity {
     private void metadataResults(String provider,List<MetadataSearch.Result> found){
         if(found.isEmpty()){notice("No se encontraron resultados en "+provider);return;}
         String[] labels=new String[found.size()];for(int i=0;i<found.size();i++)labels[i]=found.get(i).description();
-        new AlertDialog.Builder(this).setTitle("Seleccionar resultado · "+provider).setItems(labels,(x,y)->metadataPreview(found.get(y))).setNegativeButton("Cancelar",null).setNeutralButton("Buscar de nuevo",(x,y)->metadataQuery(provider)).show();
+        secureDialog().setTitle("Seleccionar resultado · "+provider).setItems(labels,(x,y)->metadataPreview(found.get(y))).setNegativeButton("Cancelar",null).setNeutralButton("Buscar de nuevo",(x,y)->metadataQuery(provider)).show();
     }
     private void metadataPreview(MetadataSearch.Result result){
         LinearLayout p=col();p.setPadding(d(18),d(8),d(18),d(8));label(p,result.provider,13,muted,true);
@@ -299,7 +320,7 @@ public class MainActivity extends Activity {
         CheckBox cover=new CheckBox(this);cover.setText("Intentar descargar la carátula de esta edición");cover.setTextColor(text);cover.setEnabled(!result.cover.isEmpty()&&draft.optJSONArray("photos").length()<12);cover.setChecked(cover.isEnabled()&&draft.optJSONArray("photos").length()==0);if(!result.cover.isEmpty())p.addView(cover);
         label(p,"Verifica edición, formato e identificadores. Los datos externos pueden estar incompletos.",13,muted,false);
         ScrollView scroll=new ScrollView(this);scroll.addView(p);
-        new AlertDialog.Builder(this).setTitle("Revisar antes de incorporar").setView(scroll).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(x,y)->applyMetadata(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(x,y)->applyMetadata(result,false,cover.isEnabled()&&cover.isChecked())).show();
+        secureDialog().setTitle("Revisar antes de incorporar").setView(scroll).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(x,y)->applyMetadata(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(x,y)->applyMetadata(result,false,cover.isEnabled()&&cover.isChecked())).show();
     }
     private void applyMetadata(MetadataSearch.Result result,boolean replace,boolean cover){
         try{collect();JSONObject fields=draft.getJSONObject("fields");for(Map.Entry<String,String> e:result.fields.entrySet())if(replace||fields.optString(e.getKey()).trim().isEmpty())fields.put(e.getKey(),e.getValue());
@@ -307,9 +328,129 @@ public class MainActivity extends Activity {
             if(cover&&roomForPhoto())task("Descargando carátula…",()->catalog.photos.store(MetadataSearch.cover(result)),ref->{draft.optJSONArray("photos").put(ref);showPhotos();});
         }catch(Exception e){error(e);}
     }
-    private void askText(String title,String hint,java.util.function.Consumer<String> next){EditText e=input("",hint,false);AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Aceptar",null).create();dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String s=e.getText().toString().trim();if(s.isEmpty()){e.setError("Escribe un nombre");return;}dlg.dismiss();next.accept(s);}));dlg.show();}
+    private void askText(String title,String hint,java.util.function.Consumer<String> next){EditText e=input("",hint,false);AlertDialog dlg=secureDialog().setTitle(title).setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Aceptar",null).create();dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String s=e.getText().toString().trim();if(s.isEmpty()){e.setError("Escribe un nombre");return;}dlg.dismiss();next.accept(s);}));dlg.show();}
+    private void applySecurityWindow(){
+        if(appLock!=null&&appLock.enabled())getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void checkBackground(){
+        if(appLock!=null&&appLock.enabled()&&stoppedAt>=0&&SystemClock.elapsedRealtime()-stoppedAt>=appLock.timeoutSeconds()*1000L)locked=true;
+    }
+    @Override protected void onStart(){super.onStart();checkBackground();stopped=false;}
+    @Override protected void onResume(){super.onResume();checkBackground();stoppedAt=-1;resumed=true;if(locked){if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}else{if(root!=null)root.setVisibility(View.VISIBLE);drainPending();}}
+    @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onStop(){stopped=true;stoppedAt=SystemClock.elapsedRealtime();if(appLock!=null&&appLock.enabled()){if(root!=null)root.setVisibility(View.INVISIBLE);if(appLock.timeoutSeconds()==0)locked=true;}super.onStop();}
+    private void afterUnlock(Runnable r){checkBackground();if(locked||!resumed||catalog==null)pending.add(r);else r.run();}
+    private void drainPending(){while(!locked&&resumed&&catalog!=null&&!pending.isEmpty())pending.removeFirst().run();}
+    private EditText pinInput(String hint){
+        EditText e=input("",hint,false);e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)});e.setSaveEnabled(false);e.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|android.view.inputmethod.EditorInfo.IME_ACTION_DONE);return e;
+    }
+    private boolean canBiometric(){return androidx.biometric.BiometricManager.from(this).canAuthenticate(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG)==androidx.biometric.BiometricManager.BIOMETRIC_SUCCESS;}
+    private void makeBiometricPrompt(){
+        biometricPrompt=new androidx.biometric.BiometricPrompt(this,androidx.core.content.ContextCompat.getMainExecutor(this),new androidx.biometric.BiometricPrompt.AuthenticationCallback(){
+            @Override public void onAuthenticationSucceeded(androidx.biometric.BiometricPrompt.AuthenticationResult result){
+                biometricBusy=false;if(!locked||stopped||!appLock.biometric())return;
+                try{appLock.biometricSuccess();unlock();}catch(Exception e){if(gateMessage!=null)gateMessage.setText("No se pudo confirmar la biometría. Usa tu PIN.");}
+            }
+            @Override public void onAuthenticationError(int code,CharSequence message){biometricBusy=false;if(locked&&gateMessage!=null)gateMessage.setText("Usa tu PIN o vuelve a intentar la biometría.");}
+            @Override public void onAuthenticationFailed(){if(locked&&gateMessage!=null)gateMessage.setText("Biometría no reconocida; puedes utilizar tu PIN.");}
+        });
+    }
+    private void askBiometric(){
+        if(!locked||biometricBusy||pinBusy||!appLock.biometric()||!canBiometric())return;
+        try{biometricBusy=true;biometricPrompt.authenticate(new androidx.biometric.BiometricPrompt.PromptInfo.Builder().setTitle("Desbloquear Katalog").setSubtitle("Confirma tu identidad con la biometría del dispositivo").setAllowedAuthenticators(androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG).setNegativeButtonText("Usar PIN").build());}
+        catch(Exception e){biometricBusy=false;if(gateMessage!=null)gateMessage.setText("Biometría no disponible. Usa tu PIN.");}
+    }
+    private void showGate(){
+        if(!locked||!resumed||isFinishing()||isDestroyed()||lockDialog!=null&&lockDialog.isShowing())return;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        lockDialog=new Dialog(this,android.R.style.Theme_Material_NoActionBar);lockDialog.setCancelable(false);lockDialog.setCanceledOnTouchOutside(false);
+        ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setBackgroundColor(bg);LinearLayout shell=col();shell.setGravity(Gravity.CENTER);shell.setPadding(d(22),d(32),d(22),d(32));scroll.addView(shell,new ScrollView.LayoutParams(-1,-1));LinearLayout panel=col();panel.setPadding(d(18),d(18),d(18),d(18));
+        int width=(int)(getResources().getDisplayMetrics().widthPixels);shell.addView(panel,new LinearLayout.LayoutParams(Math.min(width-d(44),d(410)),-2));panel.setBackground(shape(surface,16));
+        label(panel,"katalog",34,green,true);gap(panel,10);label(panel,"Colección bloqueada",21,text,true);gap(panel,8);label(panel,"Introduce tu PIN para continuar.",14,muted,false);gap(panel,12);
+        EditText pin=pinInput("PIN de 6–12 dígitos");pin.setBackground(shape(bg,10));panel.addView(pin,new LinearLayout.LayoutParams(-1,-2));gap(panel,8);
+        gateMessage=label(panel,"",14,accent,false);
+        gateSubmit=button("Desbloquear",true,()->verifyGate(pin));panel.addView(gateSubmit,new LinearLayout.LayoutParams(-1,-2));gap(panel,8);
+        pin.setOnEditorActionListener((v,id,event)->{if(id==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){verifyGate(pin);return true;}return false;});
+        if(appLock.biometric()&&canBiometric())action(panel,"Usar biometría",false,this::askBiometric);
+        action(panel,"Salir",false,()->{pin.setText("");finishAndRemoveTask();});label(panel,"Si olvidas el PIN, necesitarás un respaldo externo si no puedes usar biometría.",12,muted,false);
+        lockDialog.setContentView(scroll);Window w=lockDialog.getWindow();if(w!=null){w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);}
+        lockDialog.show();if(w!=null)w.setLayout(-1,-1);pin.clearFocus();panel.setFocusableInTouchMode(true);panel.requestFocus();tickGate();
+    }
+    private void tickGate(){
+        gateHandler.removeCallbacks(gateTick);if(!locked||lockDialog==null||!lockDialog.isShowing())return;
+        long left=appLock.remaining();gateSubmit.setEnabled(!pinBusy&&!biometricBusy&&left==0);gateSubmit.setAlpha(gateSubmit.isEnabled()?1f:0.55f);
+        if(left>0){gateMessage.setText("Demasiados intentos. Espera "+((left+999)/1000)+" s.");gateWaiting=true;}else if(gateWaiting){gateMessage.setText("Puedes volver a intentar.");gateWaiting=false;}
+        gateHandler.postDelayed(gateTick,1000);
+    }
+    private void verifyGate(EditText input){
+        if(pinBusy||biometricBusy||!locked||appLock.remaining()>0)return;String pin=input.getText().toString();input.setText("");
+        if(!PinCrypto.valid(pin)){gateMessage.setText("El PIN debe tener entre 6 y 12 dígitos.");return;}
+        pinBusy=true;gateMessage.setText("Verificando…");tickGate();
+        new Thread(()->{boolean ok=false;Exception failure=null;try{ok=appLock.verify(pin);}catch(Exception e){failure=e;}final boolean valid=ok;final Exception err=failure;
+            runOnUiThread(()->{pinBusy=false;if(isDestroyed()||isFinishing()||!locked)return;
+                if(valid&&!stopped){unlock();return;}if(gateMessage!=null)gateMessage.setText(err!=null?"No se pudo verificar el PIN. Intenta la biometría si está habilitada.":valid?"Desbloquea de nuevo al volver a la aplicación.":"PIN incorrecto.");tickGate();});
+        },"katalog-pin").start();
+    }
+    private void unlock(){
+        if(stopped)return;locked=false;pinBusy=false;biometricBusy=false;gateWaiting=false;gateHandler.removeCallbacks(gateTick);
+        if(lockDialog!=null){lockDialog.dismiss();lockDialog=null;}gateMessage=null;gateSubmit=null;stoppedAt=-1;applySecurityWindow();
+        if(catalog==null){Bundle b=initialState;initialState=null;initializeCatalog(b);}
+        if(root!=null)root.setVisibility(View.VISIBLE);drainPending();
+    }
+    private void lockNow(){if(!appLock.enabled()){notice("Activa el PIN primero");return;}locked=true;if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}
+    private void confirmPin(String title,Runnable confirmed){
+        if(appLock.remaining()>0){notice("Espera "+((appLock.remaining()+999)/1000)+" s para volver a intentar.");return;}
+        EditText e=pinInput("PIN actual");AlertDialog dlg=secureDialog().setTitle(title).setMessage("Confirma tu PIN actual").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar",null).create();
+        dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String pin=e.getText().toString();if(!PinCrypto.valid(pin)){e.setError("PIN de 6–12 dígitos");return;}e.setText("");dlg.dismiss();
+            task("Verificando PIN…",()->appLock.verify(pin),ok->{if(ok)confirmed.run();else notice(appLock.remaining()>0?"Espera "+((appLock.remaining()+999)/1000)+" s antes de reintentar.":"PIN incorrecto");});
+        }));dlg.show();if(dlg.getWindow()!=null)dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void newPin(){
+        LinearLayout p=col();p.setPadding(d(16),d(6),d(16),d(6));EditText a=pinInput("Nuevo PIN de 6–12 dígitos"),b=pinInput("Repetir PIN");p.addView(a);gap(p,8);p.addView(b);
+        AlertDialog dlg=secureDialog().setTitle(appLock.enabled()?"Cambiar PIN":"Activar protección").setMessage("El PIN es local y no existe recuperación por correo. Conserva un respaldo fuera de la app.").setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).create();
+        dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{String pin=a.getText().toString();if(!PinCrypto.valid(pin)){a.setError("Usa de 6 a 12 dígitos");return;}if(!pin.equals(b.getText().toString())){b.setError("Los PIN no coinciden");return;}a.setText("");b.setText("");dlg.dismiss();
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            task("Configurando protección…",()->{appLock.setPin(pin);return true;},ok->{applySecurityWindow();security();notice("PIN guardado");});
+        }));dlg.show();if(dlg.getWindow()!=null)dlg.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    private void security(){
+        screen="security";base();heading("Seguridad","Protección local de acceso",this::manage);LinearLayout p=scrolling();
+        label(p,appLock.enabled()?"PIN activo":"PIN desactivado",22,appLock.enabled()?green:muted,true);gap(p,8);
+        label(p,"El bloqueo oculta tu colección, protege la pantalla y limita los intentos. No cifra la base de datos ni los respaldos.",14,muted,false);gap(p,12);
+        if(!appLock.enabled()){action(p,"Activar PIN",true,this::newPin);label(p,"La huella o biometría se puede habilitar después de establecer un PIN.",14,muted,false);return;}
+        action(p,"Bloquear ahora",true,this::lockNow);
+        action(p,"Cambiar PIN",false,()->confirmPin("Cambiar PIN",this::newPin));
+        action(p,appLock.biometric()?"Biometría: activada":"Biometría: desactivada",false,()->confirmPin("Cambiar biometría",()->{
+            try{if(!appLock.biometric()&&!canBiometric()){notice("No hay biometría fuerte disponible o registrada en Android.");return;}
+                if(appLock.biometric()){appLock.biometric(false);security();}
+                else secureDialog().setTitle("Activar biometría").setMessage("Podrá entrar cualquier persona cuya biometría fuerte esté registrada en este dispositivo. Tu PIN seguirá siendo la alternativa.").setNegativeButton("Cancelar",null).setPositiveButton("Activar",(x,y)->{try{appLock.biometric(true);security();}catch(Exception e){error(e);}}).show();
+            }catch(Exception e){error(e);}
+        }));
+        String timeout=appLock.timeoutSeconds()==0?"Inmediato":appLock.timeoutSeconds()==30?"30 segundos":appLock.timeoutSeconds()==60?"1 minuto":"5 minutos";
+        action(p,"Bloqueo al volver: "+timeout,false,()->confirmPin("Cambiar tiempo",()->choose("Tras salir de la app",Arrays.asList("Inmediato","30 segundos","1 minuto","5 minutos"),v->{try{appLock.timeoutSeconds(v.equals("Inmediato")?0:v.equals("30 segundos")?30:v.equals("1 minuto")?60:300);security();}catch(Exception e){error(e);}})));
+        action(p,"Desactivar protección",false,()->confirmPin("Desactivar protección",()->secureDialog().setTitle("¿Desactivar PIN y biometría?").setMessage("Las fichas y fotos no se eliminarán. La aplicación volverá a abrir sin bloqueo.").setNegativeButton("Cancelar",null).setPositiveButton("Desactivar",(a,b)->{try{appLock.disable();applySecurityWindow();security();}catch(Exception e){error(e);}}).show()));
+        label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
+    }
+    private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.7.0";}}
+    private void updateCheck(){
+        task("Consultando GitHub…",()->UpdateChecker.check(version()),r->{
+            screen="updates";base();heading("Actualizaciones","Versión instalada: "+r.installed,this::manage);LinearLayout p=scrolling();boolean newer=false;
+            if(r.release!=null){boolean update=r.release.version.compareTo(r.installed)>0;newer|=update;label(p,"Distribución firmada: "+r.release.version,19,update?green:text,true);label(p,update?"Hay una versión publicada más reciente.":"No es más reciente que tu versión instalada.",14,muted,false);action(p,"Abrir lanzamiento",true,()->openWeb(r.release.url));}
+            else{label(p,"Sin lanzamiento firmado detectado",17,text,true);action(p,"Ver Releases",false,()->openWeb(UpdateChecker.RELEASES));}
+            if(r.debug!=null){boolean update=r.debug.version.compareTo(r.installed)>0;newer|=update;gap(p,10);label(p,"Compilación de prueba: "+r.debug.version,19,update?accent:text,true);label(p,"APK de depuración. Puede tener una firma diferente y los artefactos caducan.",14,muted,false);action(p,"Abrir compilación",false,()->openWeb(r.debug.url));}
+            else action(p,"Ver GitHub Actions",false,()->openWeb(UpdateChecker.ACTIONS));
+            if(!newer&&r.warning.isEmpty()&&(r.release!=null||r.debug!=null))label(p,"No se detectó una versión más reciente.",15,green,true);else if(!r.warning.isEmpty())label(p,r.warning,14,accent,false);
+            gap(p,10);label(p,"La consulta no instala nada. Antes de actualizar, exporta un respaldo completo. Android comprobará la firma del APK.",14,muted,false);
+            action(p,"Volver a comprobar",false,this::updateCheck);
+        });
+    }
     private void manage(){
-        screen="manage";base();heading("Administrar","Categorías y respaldo",this::home);LinearLayout p=scrolling();
+        screen="manage";base();heading("Administrar","Categorías, respaldo y seguridad",this::home);LinearLayout p=scrolling();
+        pair(p,"Seguridad",this::security,"Buscar actualizaciones",this::updateCheck);
         action(p,"+  Crear categoría",true,()->askText("Categoría nueva","Nombre",s->{try{if(s.equals("Todas")||catalog.cats().has(s))throw new IOException("La categoría ya existe");catalog.category(s,null);manage();}catch(Exception e){error(e);}}));
         for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);action(p,cat+" · "+f.length()+" campos",false,()->fieldSettings(cat));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
@@ -321,14 +462,14 @@ public class MainActivity extends Activity {
         label(p,"Para colecciones grandes utiliza .katalog o ZIP: contienen categorías, fichas y fotografías independientes. CSV y JSON anteriores siguen siendo compatibles.",13,muted,false);
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
-        action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.6.0  ·  Desarrollo",13,muted,false);
+        action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
+        label(p,"Katalog 0.7.0  ·  Desarrollo",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
         ImageView image=cover(item);image.setScaleType(ImageView.ScaleType.FIT_CENTER);p.addView(image,new LinearLayout.LayoutParams(-1,d(220)));gap(p,10);
         action(p,"Editar ficha",true,()->open(item));
-        if(CollectorTools.borrowed(item))action(p,"Registrar devolución",true,()->new AlertDialog.Builder(this).setTitle("Confirmar devolución").setMessage(Catalog.title(item)).setNegativeButton("Cancelar",null).setPositiveButton("Devolver",(a,b)->change(item,n->CollectorTools.returned(n))).show());
+        if(CollectorTools.borrowed(item))action(p,"Registrar devolución",true,()->secureDialog().setTitle("Confirmar devolución").setMessage(Catalog.title(item)).setNegativeButton("Cancelar",null).setPositiveButton("Devolver",(a,b)->change(item,n->CollectorTools.returned(n))).show());
         else if(CollectorTools.owned(item))action(p,"Registrar préstamo",false,()->twoInputs("Préstamo","Persona","","Devolución prevista (AAAA-MM-DD, opcional)","",(person,due)->change(item,n->CollectorTools.loan(n,person,due))));
         if(CollectorTools.readable(item))action(p,"Actualizar lectura",false,()->askText("Progreso de lectura","0–100 %",s->change(item,n->CollectorTools.reading(n,s))));
         if(Arrays.asList("Deseado","Reservado").contains(Catalog.field(item,"Estado")))action(p,"Prioridad de adquisición",false,()->choose("Prioridad",Arrays.asList("Alta","Media","Baja"),s->change(item,n->n.getJSONObject("fields").put(CollectorTools.PRIORITY,s))));
@@ -340,7 +481,7 @@ public class MainActivity extends Activity {
     private void change(JSONObject item,ItemChange operation){try{JSONObject n=Catalog.copy(item);operation.apply(n);catalog.save(n);detail(n);notice("Ficha actualizada");}catch(Exception e){error(e);}}
     private void twoInputs(String title,String hint1,String v1,String hint2,String v2,java.util.function.BiConsumer<String,String> submit){
         LinearLayout p=col();p.setPadding(d(15),d(8),d(15),d(8));EditText a=input(v1,hint1,false),b=input(v2,hint2,false);label(p,hint1,13,muted,true);p.addView(a);gap(p,9);label(p,hint2,13,muted,true);p.addView(b);
-        new AlertDialog.Builder(this).setTitle(title).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->submit.accept(a.getText().toString().trim(),b.getText().toString().trim())).show();
+        secureDialog().setTitle(title).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->submit.accept(a.getText().toString().trim(),b.getText().toString().trim())).show();
     }
     private void collections(){
         screen="collections";base();heading("Colecciones","Vistas dinámicas de tus fichas",this::home);LinearLayout p=scrolling();List<JSONObject> all=catalog.list();
@@ -369,7 +510,7 @@ public class MainActivity extends Activity {
     private void moveField(String cat,int index,int direction){try{catalog.reorder(cat,index,direction);fieldSettings(cat);}catch(Exception e){error(e);}}
     private void ruleDialog(String cat,String field){
         JSONObject old=FieldRules.rule(catalog.data,cat,field);LinearLayout p=col();p.setPadding(d(14),d(8),d(14),d(8));Spinner type=spinner(Arrays.asList(FieldRules.TYPES),old.optString("type","Texto"));p.addView(type);CheckBox req=new CheckBox(this);req.setText("Obligatorio");req.setTextColor(text);req.setChecked(old.optBoolean("required"));p.addView(req);List<String> opts=new ArrayList<>();JSONArray a=old.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)opts.add(a.optString(i));EditText values=input(String.join(", ",opts),"Opciones para Lista, separadas por comas",true);p.addView(values);
-        new AlertDialog.Builder(this).setTitle(field).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->{try{JSONObject rule=new JSONObject().put("type",type.getSelectedItem().toString()).put("required",req.isChecked());JSONArray ar=new JSONArray();for(String v:values.getText().toString().split(","))if(!v.trim().isEmpty())ar.put(v.trim());rule.put("options",ar);catalog.configure(cat,field,rule);fieldSettings(cat);}catch(Exception ex){error(ex);}}).show();
+        secureDialog().setTitle(field).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->{try{JSONObject rule=new JSONObject().put("type",type.getSelectedItem().toString()).put("required",req.isChecked());JSONArray ar=new JSONArray();for(String v:values.getText().toString().split(","))if(!v.trim().isEmpty())ar.put(v.trim());rule.put("options",ar);catalog.configure(cat,field,rule);fieldSettings(cat);}catch(Exception ex){error(ex);}}).show();
     }
     private void typeInput(EditText e,JSONObject r){
         switch(r.optString("type")){
@@ -432,7 +573,7 @@ public class MainActivity extends Activity {
             List<String> mapping=new ArrayList<>();for(int i=0;i<selectors.size();i++)mapping.add(targets.get(i).get(selectors.get(i).getSelectedItemPosition()));
             String def=fallback.getSelectedItem().toString();
             task("Validando CSV…",()->CsvImport.parse(source.csv,mapping,def),parsed->{
-                if(parsed.catalog.optJSONArray("items").length()==0&&parsed.invalid>0){new AlertDialog.Builder(this).setTitle("No hay filas válidas").setMessage(String.join("\n",parsed.errors)).setPositiveButton("Revisar",null).show();return;}
+                if(parsed.catalog.optJSONArray("items").length()==0&&parsed.invalid>0){secureDialog().setTitle("No hay filas válidas").setMessage(String.join("\n",parsed.errors)).setPositiveButton("Revisar",null).show();return;}
                 source.portable=parsed.catalog;
                 Runnable back=()->mappingScreen(source,mapping,def);
                 previewImport(source,parsed,ImportPlanner.Mode.SKIP_POSSIBLE,back);
@@ -480,7 +621,7 @@ public class MainActivity extends Activity {
             String message="Se añadirán "+plan.added+" fichas y se omitirán "+plan.skipped+".";
             if(plan.updated>0)message+=" Se reemplazarán "+plan.updated+" fichas completas cuyo UUID coincide.";
             if(csv!=null&&csv.invalid>0)message+=" Se excluirán "+csv.invalid+" filas inválidas.";
-            new AlertDialog.Builder(this).setTitle("¿Aplicar los cambios?").setMessage(message).setNegativeButton("Revisar",null).setPositiveButton("Importar",(a,b)->task("Importando colección…",()->{
+            secureDialog().setTitle("¿Aplicar los cambios?").setMessage(message).setNegativeButton("Revisar",null).setPositiveButton("Importar",(a,b)->task("Importando colección…",()->{
                 if(source.archive!=null){try(InputStream in=getContentResolver().openInputStream(source.uri)){ArchiveBackup.restore(catalog,source.archive,plan,in);}}
                 else catalog.applyPlan(plan,false);return plan;
             },done->{manage();notice(done.added+" añadidas · "+done.updated+" actualizadas · "+done.skipped+" omitidas");})).show();
@@ -488,6 +629,9 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent intent){
         super.onActivityResult(request,result,intent);
+        afterUnlock(()->handleResult(request,result,intent));
+    }
+    private void handleResult(int request,int result,Intent intent){
         IntentResult scanned=IntentIntegrator.parseActivityResult(request,result,intent);
         if(scanned!=null){if(draft!=null&&scanned.getContents()!=null)scanned(scanned.getContents());return;}
         if(request==CAMERA){File file=captureFile;captureFile=null;
@@ -540,7 +684,7 @@ public class MainActivity extends Activity {
     }
     private void selectMany(String title,List<String> values,Set<String> selected,Runnable done){
         boolean[] checked=new boolean[values.size()];for(int i=0;i<values.size();i++)checked[i]=selected.contains(values.get(i));
-        new AlertDialog.Builder(this).setTitle(title).setMultiChoiceItems(values.toArray(new String[0]),checked,(dlg,i,on)->checked[i]=on)
+        secureDialog().setTitle(title).setMultiChoiceItems(values.toArray(new String[0]),checked,(dlg,i,on)->checked[i]=on)
             .setNegativeButton("Cancelar",null).setNeutralButton("Todas / todos",(dlg,x)->{selected.clear();done.run();})
             .setPositiveButton("Aceptar",(dlg,x)->{selected.clear();for(int i=0;i<values.size();i++)if(checked[i])selected.add(values.get(i));done.run();}).show();
     }
@@ -621,10 +765,10 @@ public class MainActivity extends Activity {
         for(Map.Entry<String,List<CatalogAnalytics.Point>> e:a.history.entrySet()){
             label(p,e.getKey(),17,accent,true);List<CatalogAnalytics.Point> points=e.getValue();ValuationChart chart=new ValuationChart(this,points,muted,line,green);chart.setBackground(shape(surface,12));p.addView(chart,new LinearLayout.LayoutParams(-1,d(180)));
             CatalogAnalytics.Point last=points.get(points.size()-1);label(p,"Último cierre: "+last.month+" · "+(last.sum==null?"Sin dato":CatalogAnalytics.amount(last.sum)+" "+e.getKey())+" · "+last.known+"/"+a.owned+" fichas",13,muted,false);gap(p,5);
-            action(p,"Ver valores mensuales",false,()->{List<String> lines=new ArrayList<>();for(CatalogAnalytics.Point point:points)lines.add(point.month+"   "+(point.sum==null?"Sin dato":CatalogAnalytics.amount(point.sum)+" "+e.getKey())+"   ("+point.known+"/"+a.owned+" fichas)");new AlertDialog.Builder(this).setTitle("Valores mensuales · "+e.getKey()).setItems(lines.toArray(new String[0]),null).setPositiveButton("Cerrar",null).show();});
+            action(p,"Ver valores mensuales",false,()->{List<String> lines=new ArrayList<>();for(CatalogAnalytics.Point point:points)lines.add(point.month+"   "+(point.sum==null?"Sin dato":CatalogAnalytics.amount(point.sum)+" "+e.getKey())+"   ("+point.known+"/"+a.owned+" fichas)");secureDialog().setTitle("Valores mensuales · "+e.getKey()).setItems(lines.toArray(new String[0]),null).setPositiveButton("Cerrar",null).show();});
         }
         gap(p,8);label(p,"Series y tomos",20,text,true);gap(p,8);if(a.series.isEmpty())label(p,"Añade serie, número y total en las fichas.",14,muted,false);
         for(CollectorTools.Series s:a.series){label(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition),16,text,true);label(p,s.summary(),14,muted,false);gap(p,9);}
     }
-    @Override public void onBackPressed(){if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("security")||screen.equals("updates")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }

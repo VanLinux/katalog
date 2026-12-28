@@ -45,7 +45,7 @@ final class BookLookup {
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         try{
             c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent","Katalog-Android/0.6.0 (https://github.com/VanLinux/katalog)");
+            c.setRequestProperty("User-Agent","Katalog-Android/0.7.0 (https://github.com/VanLinux/katalog)");
             int code=c.getResponseCode();
             // Cover service can redirect to its CDN. Follow at most two HTTPS redirects
             // to the expected Open Library/Internet Archive domains.
@@ -54,7 +54,7 @@ final class BookLookup {
                 if(location==null)throw new IOException("Respuesta sin dirección");
                 URL next=new URL(new URL(url),location);String host=next.getHost().toLowerCase(Locale.ROOT);
                 if(!"https".equals(next.getProtocol())||!(host.equals("openlibrary.org")||host.endsWith(".openlibrary.org")||host.equals("archive.org")||host.endsWith(".archive.org")))throw new IOException("Redirección no compatible");
-                HttpURLConnection redirected=(HttpURLConnection)next.openConnection();redirected.setConnectTimeout(10000);redirected.setReadTimeout(15000);redirected.setInstanceFollowRedirects(false);redirected.setRequestProperty("User-Agent","Katalog-Android/0.6.0");
+                HttpURLConnection redirected=(HttpURLConnection)next.openConnection();redirected.setConnectTimeout(10000);redirected.setReadTimeout(15000);redirected.setInstanceFollowRedirects(false);redirected.setRequestProperty("User-Agent","Katalog-Android/0.7.0");
                 try{if(redirected.getResponseCode()!=200)throw new IOException("El servicio no devolvió el archivo");try(InputStream in=redirected.getInputStream()){return PhotoStore.bytes(in,max);}}finally{redirected.disconnect();}
             }
             if(code!=200)throw new IOException("Open Library respondió HTTP "+code);
