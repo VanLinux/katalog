@@ -444,7 +444,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
     }
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
-    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.0";}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.1";}}
     private String installedSigner(){
         try{
             android.content.pm.PackageManager pm=getPackageManager();android.content.pm.Signature[] signatures;
@@ -484,7 +484,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 1.0.0",13,muted,false);
+        label(p,"Katalog 1.0.1",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();

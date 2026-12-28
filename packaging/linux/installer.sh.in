@@ -1,0 +1,77 @@
+#!/bin/bash
+# Katalog user installer. The appended tar.gz includes Java and the application.
+set -euo pipefail
+VERSION='@VERSION@'
+PAYLOAD_SHA='@SHA256@'
+usage(){ printf 'Katalog %s para Linux x86_64\nUso: bash %s [--check|--help]\nInstala/actualiza en tu usuario sin sudo.\n' "$VERSION" "${0##*/}"; }
+die(){ printf 'Error: %s\n' "$1" >&2; exit 1; }
+case "${1:-}" in --help|-h) usage; exit 0;; --check|'') ;; *) usage; exit 1;; esac
+[[ "$(uname -s)" == Linux && "$(uname -m)" == x86_64 ]] || die 'Este instalador requiere Linux x86_64; utiliza el JAR con Java 17 para otras arquitecturas.'
+for cmd in awk tail sha256sum tar gzip mktemp mv ln install; do command -v "$cmd" >/dev/null || die "Falta $cmd"; done
+if [[ "${1:-}" != --check && "$(id -u)" == 0 ]]; then die 'Ejecuta sin sudo, desde tu usuario normal.'; fi
+umask 077
+tmp=$(mktemp -d)
+stage='' lock='' linktmp='' launcher_tmp='' desktop_tmp=''
+cleanup(){ [[ -z "$stage" ]] || rm -rf -- "$stage"; [[ -z "$linktmp" ]] || rm -f -- "$linktmp"; [[ -z "$launcher_tmp" ]] || rm -f -- "$launcher_tmp"; [[ -z "$desktop_tmp" ]] || rm -f -- "$desktop_tmp"; [[ -z "$lock" ]] || rmdir -- "$lock" 2>/dev/null || true; rm -rf -- "$tmp"; }
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+offset=$(awk '/^__KATALOG_PAYLOAD_BELOW__$/ {print NR+1; exit}' "$0")
+[[ "$offset" =~ ^[0-9]+$ ]] || die 'No se localizó el contenido.'
+tail -n +"$offset" "$0" > "$tmp/payload.tar.gz"
+printf '%s  %s\n' "$PAYLOAD_SHA" "$tmp/payload.tar.gz" | sha256sum -c --status || die 'El contenido no coincide con su SHA-256 (archivo dañado).'
+[[ "${1:-}" != --check ]] || { echo "Contenido verificado: Katalog $VERSION"; exit 0; }
+# The included native Java runtime requires glibc, not musl (Alpine default).
+getconf GNU_LIBC_VERSION >/dev/null 2>&1 || die 'Se requiere glibc; en Alpine utiliza el JAR y un Java 17+ compatible.'
+[[ "${HOME:-}" == /* ]] || die 'HOME debe ser una ruta absoluta.'
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+[[ "$data_home" == /* ]] || die 'XDG_DATA_HOME debe ser una ruta absoluta.'
+root="$data_home/katalog-app"; bin_dir="$HOME/.local/bin"; apps="$data_home/applications"
+launcher="$bin_dir/katalog-vanlinux"; desktop="$apps/katalog-vanlinux-user.desktop"
+mkdir -p -- "$root/versions" "$bin_dir" "$apps"
+# Never touch catalog.json, device-id, photos or the katalog-desktop data directory.
+lock_candidate="$root/.install-lock"
+mkdir -- "$lock_candidate" 2>/dev/null || die 'Ya hay una instalación en curso. Si una instalación fue interrumpida, comprueba que no esté ejecutándose antes de retirar .install-lock.'
+lock="$lock_candidate"
+for target in "$launcher" "$desktop"; do
+  if [[ -L "$target" ]] || { [[ -e "$target" ]] && ! grep -Fq '# Managed by Katalog installer' "$target"; }; then
+    die "No se reemplazará un archivo ajeno: $target"
+  fi
+done
+if [[ -e "$root/current" && ! -L "$root/current" ]]; then die 'El enlace current no pertenece al instalador.'; fi
+# Extract and verify runtime and launcher before switching the active version.
+stage=$(mktemp -d "$root/.staging.XXXXXX")
+tar -xzf "$tmp/payload.tar.gz" -C "$stage"
+[[ -x "$stage/Katalog/bin/Katalog" && -x "$stage/Katalog/lib/runtime/bin/java" ]] || die 'El programa o Java incluido no está disponible.'
+"$stage/Katalog/lib/runtime/bin/java" -version >/dev/null 2>&1 || die 'El runtime no es compatible con esta distribución. Usa el JAR con Java 17+.'
+printf 'bin\n' > "$stage/Katalog/lib/app/katalog-install-format"
+printf '%s\n' "$PAYLOAD_SHA" > "$stage/Katalog/.payload-sha256"
+dest="$root/versions/$VERSION-$PAYLOAD_SHA"
+if [[ -e "$dest" || -L "$dest" ]]; then
+  [[ -d "$dest" && ! -L "$dest" && -x "$dest/bin/Katalog" && "$(cat "$dest/.payload-sha256" 2>/dev/null)" == "$PAYLOAD_SHA" ]] || die 'La instalación existente no coincide con el contenido esperado.'
+else
+  mv -T -- "$stage/Katalog" "$dest"
+fi
+# Write stable launcher and desktop file atomically; quote paths (including spaces).
+printf '#!/bin/bash\n# Managed by Katalog installer\nexec %q "$@"\n' "$root/current/bin/Katalog" > "$stage/launcher"
+chmod 755 "$stage/launcher"
+# Desktop Entry quoting: escape backslash, double quote, backtick and dollar;
+# %% protects literal percentages in the Exec field. Reject newline characters.
+[[ "$launcher" != *$'\n'* && "$launcher" != *$'\r'* ]] || die 'Ruta de usuario no compatible.'
+entry="${launcher//\\/\\\\}"; entry="${entry//\"/\\\"}"; entry="${entry//\$/\\\$}"; entry="${entry//\`/\\\`}"; entry="${entry//%/%%}"
+printf '[Desktop Entry]\n# Managed by Katalog installer\nType=Application\nName=Katalog\nComment=Catálogo personal\nExec="%s"\nTerminal=false\nIcon=accessories-text-editor\nCategories=Utility;\nStartupNotify=true\n' "$entry" > "$stage/katalog.desktop"
+# Copy to temporary siblings so mv is atomic even if HOME and XDG_DATA_HOME are on different mounts.
+launcher_tmp=$(mktemp "$bin_dir/.katalog.XXXXXX")
+desktop_tmp=$(mktemp "$apps/.katalog.XXXXXX")
+install -m 755 "$stage/launcher" "$launcher_tmp"
+install -m 644 "$stage/katalog.desktop" "$desktop_tmp"
+mv -Tf -- "$launcher_tmp" "$launcher"; launcher_tmp=''
+mv -Tf -- "$desktop_tmp" "$desktop"; desktop_tmp=''
+linktmp="$root/.current-$$"
+ln -s -- "versions/$VERSION-$PAYLOAD_SHA" "$linktmp"
+mv -Tf -- "$linktmp" "$root/current"; linktmp=''
+echo "Katalog $VERSION instalado o actualizado."
+printf 'Abre Katalog desde el menú o ejecuta: %q\n' "$launcher"
+echo "Tu catálogo sigue en $data_home/katalog-desktop. Se conservan las versiones previas del programa."
+exit 0
+__KATALOG_PAYLOAD_BELOW__

@@ -1,7 +1,7 @@
 name: Official Katalog release
 on:
-  # The first 1.0.0 publication is explicitly initiated by adding this
-  # workflow. The release must pass the Debian/XDG upgrade check.
+  # Official release: Debian, Fedora RPM, self-extracting Linux BIN, Windows and Android.
+  # The release must pass the native package and upgrade checks.
   # Future versions are published with workflow_dispatch.
   push:
     branches: [main]
@@ -50,7 +50,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "La versión ya existe; no se sobrescribe."; exit 1; fi
           if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "La etiqueta ya existe; no se reutiliza."; exit 1; fi
           cd dist
-          files=("Katalog-$version-Linux-amd64.deb" "Katalog-$version-Linux-x64.tar.gz" "Katalog-$version-Windows-x64.msi" "Katalog-$version-Windows-x64.zip" "KatalogDesktop-$version.jar")
+          files=("Katalog-$version-Linux-amd64.deb" "Katalog-$version-Linux-x86_64.rpm" "Katalog-$version-Linux-x64.bin" "Katalog-$version-Linux-x64.tar.gz" "Katalog-$version-Windows-x64.msi" "Katalog-$version-Windows-x64.zip" "KatalogDesktop-$version.jar")
           for f in "${files[@]}"; do [[ -s "$f" ]]; done
           android='ANDROID PENDIENTE DE FIRMA PERMANENTE: no se publica un APK de prueba como estable. Sigue docs/signing.md para añadir el APK firmado sin reemplazar la etiqueta.'
           if [[ -s "Katalog-$version-signed.apk" ]]; then
@@ -59,5 +59,5 @@ jobs:
             android='ANDROID: APK firmado disponible. Para actualizar se requiere la misma firma del APK instalado.'
           fi
           sha256sum "${files[@]}" > SHA256SUMS.txt
-          printf '# Katalog %s\n\nPaquetes oficiales: Linux Debian/Ubuntu (.deb, identidad katalog-vanlinux), Windows (.msi, identidad de actualización permanente), portables x64 y JAR Java 17.\n\n%s\n\nRespalda tu catálogo antes de actualizar. Las instalaciones de escritorio conservan el directorio de datos local. Consulta README.md, CHANGELOG.md y docs/install.md. Las pruebas automatizadas se ejecutaron en CI; las pruebas físicas y la auditoría independiente siguen pendientes.\n' "$version" "$android" > notes.md
+          printf '# Katalog %s\n\nPaquetes oficiales: Linux Debian/Ubuntu (.deb), Fedora (.rpm), Linux x86_64 con glibc (.bin sin sudo), Windows (.msi, identidad de actualización permanente), portables x64 y JAR Java 17.\n\n%s\n\nRespalda tu catálogo antes de actualizar. Las instalaciones de escritorio conservan el directorio de datos local. Los paquetes Linux nativos y el BIN se verifican mediante una actualización sobre un paquete de prueba. El BIN no requiere Java externo; para otras arquitecturas o musl utiliza el JAR con Java 17+. Consulta README.md, CHANGELOG.md y docs/install.md. Las pruebas automatizadas se ejecutaron en CI; las pruebas físicas y la auditoría independiente siguen pendientes.\n' "$version" "$android" > notes.md
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Katalog $version" --notes-file notes.md "${files[@]}" SHA256SUMS.txt

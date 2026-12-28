@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
+          - os: ubuntu-22.04
             label: Linux-x64
           - os: windows-latest
             label: Windows-x64
@@ -39,10 +39,52 @@ jobs:
       - name: Compile and test desktop
         run: gradle -p desktop --no-daemon clean test jar
       - name: Create portable application image
-        run: jpackage --type app-image --name Katalog --vendor VanLinux --app-version ${{ steps.version.outputs.version }} --input desktop/build/libs --main-jar KatalogDesktop-${{ steps.version.outputs.version }}.jar --main-class com.vanlinux.katalog.DesktopApp --dest desktop/package
+        run: jpackage --type app-image --name Katalog --vendor VanLinux --app-version ${{ steps.version.outputs.version }} --input desktop/build/libs --main-jar KatalogDesktop-${{ steps.version.outputs.version }}.jar --main-class com.vanlinux.katalog.DesktopApp --jlink-options "--strip-debug --no-man-pages --no-header-files" --dest desktop/package
       - name: Pack Linux preserving permissions
         if: runner.os == 'Linux'
-        run: tar -czf Katalog-${{ steps.version.outputs.version }}-Linux-x64.tar.gz -C desktop/package Katalog
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ -f LICENSE ]]; then cp LICENSE desktop/package/Katalog/LICENSE; fi
+          tar -czf "Katalog-$VERSION-Linux-x64.tar.gz" -C desktop/package Katalog
+      - name: Build autonomous Linux BIN
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bash packaging/linux/build-bin.sh "$VERSION" "Katalog-$VERSION-Linux-x64.tar.gz" "Katalog-$VERSION-Linux-x64.bin"
+      - name: Verify BIN upgrade and rejection of corrupt files
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/katalog-bin home"
+          export XDG_DATA_HOME="$HOME/data"
+          mkdir -p "$XDG_DATA_HOME/katalog-desktop"
+          printf 'catalogue sentinel' > "$XDG_DATA_HOME/katalog-desktop/catalog.json"
+          bash packaging/linux/build-bin.sh 0.0.1 "Katalog-$VERSION-Linux-x64.tar.gz" "$RUNNER_TEMP/old.bin"
+          bash "$RUNNER_TEMP/old.bin"
+          [[ "$(readlink "$XDG_DATA_HOME/katalog-app/current")" == versions/0.0.1-* ]]
+          bash "Katalog-$VERSION-Linux-x64.bin"
+          [[ "$(readlink "$XDG_DATA_HOME/katalog-app/current")" == versions/"$VERSION"-* ]]
+          [[ "$(cat "$XDG_DATA_HOME/katalog-desktop/catalog.json")" == 'catalogue sentinel' ]]
+          [[ -x "$HOME/.local/bin/katalog-vanlinux" && -f "$XDG_DATA_HOME/applications/katalog-vanlinux-user.desktop" ]]
+          bash "Katalog-$VERSION-Linux-x64.bin"
+          cp "Katalog-$VERSION-Linux-x64.bin" "$RUNNER_TEMP/corrupt.bin"
+          printf x >> "$RUNNER_TEMP/corrupt.bin"
+          if bash "$RUNNER_TEMP/corrupt.bin" --check; then echo "Contenido corrupto aceptado"; exit 1; fi
+          echo "BIN: instalación, actualización, reinstalación segura y validación SHA-256 correctas."
+      - name: Build and test native Fedora RPM
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/work" -w /work fedora:latest bash packaging/linux/build-rpm-fedora.sh "$VERSION" "Katalog-$VERSION-Linux-x64.tar.gz"
+          sudo chown "$(id -u):$(id -g)" "Katalog-$VERSION-Linux-x86_64.rpm"
+
       - name: Build Debian package with permanent package name
         if: runner.os == 'Linux'
         env:
@@ -62,6 +104,13 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           dpkg-deb -R "${packages[0]}" "$stage"
           install -d "$stage/usr/share/applications" "$stage/usr/share/desktop-directories" "$stage/etc/xdg/menus/applications-merged" "$stage/usr/share/icons/hicolor"
+          mapfile -t appdirs < <(find "$stage/opt" -type d -path '*/lib/app')
+          [[ "${#appdirs[@]}" == 1 ]]
+          printf 'deb\n' > "${appdirs[0]}/katalog-install-format"
+          # Refresh checksums for dpkg where metadata includes md5sums.
+          if [[ -f "$stage/DEBIAN/md5sums" ]]; then
+            (cd "$stage"; find . -type f ! -path './DEBIAN/*' -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
+          fi
           dpkg-deb --root-owner-group --build "$stage" "Katalog-$VERSION-Linux-amd64.deb"
           dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package Version Architecture
           [[ "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package)" == katalog-vanlinux ]]
@@ -125,6 +174,8 @@ jobs:
           path: |
             Katalog-${{ steps.version.outputs.version }}-Linux-x64.tar.gz
             Katalog-${{ steps.version.outputs.version }}-Linux-amd64.deb
+            Katalog-${{ steps.version.outputs.version }}-Linux-x86_64.rpm
+            Katalog-${{ steps.version.outputs.version }}-Linux-x64.bin
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'

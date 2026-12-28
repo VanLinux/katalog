@@ -1,5 +1,11 @@
 # Registro de cambios
  
+## 1.0.1
+
+- Paquete RPM x86_64 para Fedora, actualizable mediante DNF con nombre fijo `katalog-vanlinux`.
+- Instalador autónomo Linux .bin x86_64 con glibc 2.35 o superior: instalación por usuario, Java incluido, verificación SHA-256 y cambio atómico de versión, sin modificar el catálogo.
+- Detección del formato de instalación en la búsqueda de actualizaciones; conservación de los paquetes DEB, MSI, portables y JAR. Pruebas CI de instalación/actualización del BIN y RPM, incluida la conservación de datos.
+
 ## 1.0.0
 
 - Primera edición de distribución. Instaladores DEB con identidad `katalog-vanlinux` y MSI con código de actualización fijo; portables y JAR conservados. Actualizaciones estables detectadas desde Android/escritorio. El APK de distribución requiere clave privada permanente y huella fijada, verifica la continuidad de certificados, mantiene `com.vanlinux.katalog` y versionCode 10. Flujo oficial de GitHub Releases con sumas SHA-256; nunca publica debug como distribuible. La migración inicial desde APK debug con firma distinta requiere respaldo y restauración.

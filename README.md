@@ -2,10 +2,10 @@
 
 Catálogo personal universal para Android, Linux y Windows, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 1.0.0 — primera edición de distribución.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 1.0.1 — distribución Linux ampliada.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
-- Instaladores actualizables DEB (Ubuntu/Debian x64) y MSI (Windows x64), identidad fija, datos fuera del directorio de instalación y comprobación de nuevas versiones estables. Android conserva applicationId y versionCode creciente; la distribución exige una clave permanente (ver [firma](docs/signing.md)). Descargas en [GitHub Releases](https://github.com/VanLinux/katalog/releases).
+- Instaladores actualizables DEB (Ubuntu/Debian x64), RPM (Fedora x64), BIN autónomo (Linux x64 con glibc 2.35+) y MSI (Windows x64), identidad fija, datos fuera del directorio de instalación y comprobación de nuevas versiones estables. Android conserva applicationId y versionCode creciente; la distribución exige una clave permanente (ver [firma](docs/signing.md)). Descargas en [GitHub Releases](https://github.com/VanLinux/katalog/releases).
 - Sincronización por red local cifrada y autenticada entre Android y escritorio (ambos pueden ser anfitrión). Vinculación por QR/código privado, perfiles revocables, intercambio bidireccional, transferencia solo de fotos faltantes, revisión de borrados y conflictos, modo automático seguro cada dos minutos con el panel abierto. Consulta [red local](docs/lan-sync.md).
 - Primera aplicación de escritorio Java Swing (Linux y Windows x64), catálogo local, edición de datos y carátulas, búsqueda y filtros, exportación de inventario CSV y paquetes .katalog.
 - Sincronización manual bidireccional por archivo .katalog con revisiones por dispositivo y ficha, resolución explícita de conflictos, conservación de ambos ejemplares y marcadores de borrado. No requiere registro, red local ni nube. Los respaldos anteriores siguen siendo importables.
@@ -74,5 +74,7 @@ Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; i
 | 0.8.x | Aplicación de escritorio Ubuntu/Windows y sincronización opcional, sin cuentas obligatorias; conflictos y borrados gestionados. |
 | 0.9.x | Beta: sincronización local cifrada, perfiles vinculados, revisión de conflictos y borrados, pruebas multiplataforma y accesibilidad. |
 | 1.0.0 | Primera distribución: paquetes actualizables, verificación de firma permanente, pruebas de actualización de paquetes y conservación de datos; quedan pruebas físicas y auditoría externa. |
+
+| 1.0.1 | RPM para Fedora y BIN autónomo para Linux, con actualizaciones por formato. |
 
 La licencia se conserva en `LICENSE`.
