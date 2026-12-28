@@ -1,10 +1,11 @@
 # Katalog
 
-Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
+Catálogo personal universal para Android, Linux y Windows, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.8.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.9.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Sincronización por red local cifrada y autenticada entre Android y escritorio (ambos pueden ser anfitrión). Vinculación por QR/código privado, perfiles revocables, intercambio bidireccional, transferencia solo de fotos faltantes, revisión de borrados y conflictos, modo automático seguro cada dos minutos con el panel abierto. Consulta [red local](docs/lan-sync.md).
 - Primera aplicación de escritorio Java Swing (Linux y Windows x64), catálogo local, edición de datos y carátulas, búsqueda y filtros, exportación de inventario CSV y paquetes .katalog.
 - Sincronización manual bidireccional por archivo .katalog con revisiones por dispositivo y ficha, resolución explícita de conflictos, conservación de ambos ejemplares y marcadores de borrado. No requiere registro, red local ni nube. Los respaldos anteriores siguen siendo importables.
 - Protección opcional mediante PIN local de 6–12 dígitos, biometría fuerte de Android, bloqueo manual y después de salir, espera progresiva tras errores y protección de pantalla. No cifra la base SQLite ni los respaldos.
@@ -66,7 +67,7 @@ Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; i
 | 0.6.x | Búsqueda y estadística avanzada, filtros combinados, exportación de reportes y mejoras de visualización. |
 | 0.7.x | Protección opcional con PIN/biometría, comprobación de nuevas versiones, firma de distribución. |
 | 0.8.x | Aplicación de escritorio Ubuntu/Windows y sincronización opcional, sin cuentas obligatorias; conflictos y borrados gestionados. |
-| 0.9.x | Beta: rendimiento, migraciones, recuperación de respaldo, pruebas multiplataforma y accesibilidad. |
+| 0.9.x | Beta: sincronización local cifrada, perfiles vinculados, revisión de conflictos y borrados, pruebas multiplataforma y accesibilidad. |
 | 1.0.0 | Estable tras pruebas de instalación, actualización, importación/exportación y recuperación sin pérdida de datos. |
 
 La licencia se conserva en `LICENSE`.

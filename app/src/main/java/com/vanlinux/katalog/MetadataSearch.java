@@ -94,7 +94,7 @@ final class MetadataSearch {
         for(int redirects=0;redirects<=3;redirects++){
             if(!allowed(url,image))throw new IOException("Dirección HTTPS no autorizada");
             HttpURLConnection c=(HttpURLConnection)url.openConnection();
-            try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/0.8.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept",image?"image/*":"application/json");
+            try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/0.9.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept",image?"image/*":"application/json");
                 int status=c.getResponseCode();
                 if(status>=300&&status<400&&image){String loc=c.getHeaderField("Location");if(loc==null)throw new IOException("Redirección inválida");url=new URL(url,loc);continue;}
                 if(status==429||status==503)throw new IOException("Servicio ocupado; espera un momento antes de reintentar");

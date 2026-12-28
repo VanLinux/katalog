@@ -52,7 +52,7 @@ final class UpdateChecker {
     }
     private static String get(String url)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-        try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/0.8.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");int status=c.getResponseCode();if(status!=200)throw new IOException("GitHub respondió HTTP "+status);
+        try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/0.9.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");int status=c.getResponseCode();if(status!=200)throw new IOException("GitHub respondió HTTP "+status);
             try(InputStream in=c.getInputStream()){return new String(PhotoStore.bytes(in,2*1024*1024),StandardCharsets.UTF_8);}
         }finally{c.disconnect();}
     }

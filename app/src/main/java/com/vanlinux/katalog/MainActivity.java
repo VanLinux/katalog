@@ -24,6 +24,14 @@ import java.util.*;
 public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40, SYNC_IMPORT=41;
     private Catalog catalog;
+    private LanSync.Host lanHost;
+    private SyncSource lanPending;
+    private String lanAuto;
+    private boolean lanScanning;
+    private int lanGeneration;
+    private final Handler lanHandler=new Handler(Looper.getMainLooper());
+    private final Runnable lanTick=this::lanTimer;
+    private void lanTimer(){if(lanAuto!=null&&screen.equals("lan")&&resumed&&!locked){lanHandler.postDelayed(lanTick,120000);if(!busy)lanPull(lanAuto,true);}}
     private AppLock appLock;
     private Dialog lockDialog;
     private TextView gateMessage,gateSubmit;
@@ -59,6 +67,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private void initializeCatalog(Bundle state){
         try {
             catalog=new Catalog(this);
+            File[] stale=getCacheDir().listFiles((dir,name)->name.startsWith("lan-sync-")&&name.endsWith(".katalog"));if(stale!=null)for(File f:stale)if(System.currentTimeMillis()-f.lastModified()>86400000L)f.delete();
             if(state!=null){query=state.getString("searchQuery","");sort=state.getString("sort","Recientes");statsFiltered=state.getBoolean("statsFiltered");reportFiltered=state.getBoolean("reportFiltered");try{advanced=CatalogFilter.fromJson(new JSONObject(state.getString("advanced","{}")));}catch(Exception ignored){advanced=new CatalogFilter();}}
             if(state!=null&&state.getString("draft")!=null){
                 draft=new JSONObject(state.getString("draft"));
@@ -75,7 +84,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(draft!=null&&screen.equals("editor")){collect();b.putString("draft",draft.toString());}
         if(captureFile!=null)b.putString("capture",captureFile.getAbsolutePath());
     }
-    @Override protected void onDestroy(){gateHandler.removeCallbacks(gateTick);if(lockDialog!=null)lockDialog.dismiss();if(catalog!=null&&!busy)catalog.close();super.onDestroy();}
+    @Override protected void onDestroy(){stopLanHost();lanHandler.removeCallbacks(lanTick);if(lanPending!=null&&!busy)lanPending.close();gateHandler.removeCallbacks(gateTick);if(lockDialog!=null)lockDialog.dismiss();if(catalog!=null&&!busy)catalog.close();super.onDestroy();}
     private <T> void task(String title,Callable<T> operation,java.util.function.Consumer<T> completed){
         if(busy){notice("Espera a que termine la operación");return;}
         busy=true;ProgressDialog progress=new ProgressDialog(this);progress.setMessage(title);progress.setCancelable(false);if(appLock!=null&&appLock.enabled()&&progress.getWindow()!=null)progress.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);progress.show();
@@ -83,7 +92,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             T value=null;Exception failure=null;
             try{value=operation.call();}catch(Exception e){failure=e;}
             final T result=value;final Exception err=failure;
-            runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(catalog!=null)catalog.close();return;}progress.dismiss();afterUnlock(()->{if(err!=null){applySecurityWindow();error(err);}else completed.accept(result);});});
+            runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(result instanceof LanSync.Host)((LanSync.Host)result).close();if(result instanceof SyncSource)((SyncSource)result).close();if(lanPending!=null)lanPending.close();if(catalog!=null)catalog.close();return;}progress.dismiss();afterUnlock(()->{if(err!=null){applySecurityWindow();error(err);}else completed.accept(result);});});
         },"katalog-worker").start();
     }
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(!locked&&catalog!=null&&screen.equals("home"))home();else if(!locked&&catalog!=null&&screen.equals("stats"))stats();}
@@ -337,9 +346,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(appLock!=null&&appLock.enabled()&&stoppedAt>=0&&SystemClock.elapsedRealtime()-stoppedAt>=appLock.timeoutSeconds()*1000L)locked=true;
     }
     @Override protected void onStart(){super.onStart();checkBackground();stopped=false;}
-    @Override protected void onResume(){super.onResume();checkBackground();stoppedAt=-1;resumed=true;if(locked){if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}else{if(root!=null)root.setVisibility(View.VISIBLE);drainPending();}}
-    @Override protected void onPause(){resumed=false;super.onPause();}
-    @Override protected void onStop(){stopped=true;stoppedAt=SystemClock.elapsedRealtime();if(appLock!=null&&appLock.enabled()){if(root!=null)root.setVisibility(View.INVISIBLE);if(appLock.timeoutSeconds()==0)locked=true;}super.onStop();}
+    @Override protected void onResume(){super.onResume();checkBackground();stoppedAt=-1;resumed=true;if(locked){if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}else{if(root!=null)root.setVisibility(View.VISIBLE);drainPending();if(screen.equals("lanhost")&&lanHost==null)lanPanel();else if(screen.equals("lan"))scheduleLan();}}
+    @Override protected void onPause(){resumed=false;lanHandler.removeCallbacks(lanTick);super.onPause();}
+    @Override protected void onStop(){stopLanHost();stopped=true;stoppedAt=SystemClock.elapsedRealtime();if(appLock!=null&&appLock.enabled()){if(root!=null)root.setVisibility(View.INVISIBLE);if(appLock.timeoutSeconds()==0)locked=true;}super.onStop();}
     private void afterUnlock(Runnable r){checkBackground();if(locked||!resumed||catalog==null)pending.add(r);else r.run();}
     private void drainPending(){while(!locked&&resumed&&catalog!=null&&!pending.isEmpty())pending.removeFirst().run();}
     private EditText pinInput(String hint){
@@ -398,9 +407,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(stopped)return;locked=false;pinBusy=false;biometricBusy=false;gateWaiting=false;gateHandler.removeCallbacks(gateTick);
         if(lockDialog!=null){lockDialog.dismiss();lockDialog=null;}gateMessage=null;gateSubmit=null;stoppedAt=-1;applySecurityWindow();
         if(catalog==null){Bundle b=initialState;initialState=null;initializeCatalog(b);}
-        if(root!=null)root.setVisibility(View.VISIBLE);drainPending();
+        if(root!=null)root.setVisibility(View.VISIBLE);drainPending();if(screen.equals("lanhost")&&lanHost==null)lanPanel();else if(screen.equals("lan"))scheduleLan();
     }
-    private void lockNow(){if(!appLock.enabled()){notice("Activa el PIN primero");return;}locked=true;if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}
+    private void lockNow(){stopLanHost();lanHandler.removeCallbacks(lanTick);if(!appLock.enabled()){notice("Activa el PIN primero");return;}locked=true;if(root!=null)root.setVisibility(View.INVISIBLE);showGate();}
     private void confirmPin(String title,Runnable confirmed){
         if(appLock.remaining()>0){notice("Espera "+((appLock.remaining()+999)/1000)+" s para volver a intentar.");return;}
         EditText e=pinInput("PIN actual");AlertDialog dlg=secureDialog().setTitle(title).setMessage("Confirma tu PIN actual").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Confirmar",null).create();
@@ -435,7 +444,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
     }
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
-    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.8.0";}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.9.0";}}
     private void updateCheck(){
         task("Consultando GitHub…",()->UpdateChecker.check(version()),r->{
             screen="updates";base();heading("Actualizaciones","Versión instalada: "+r.installed,this::manage);LinearLayout p=scrolling();boolean newer=false;
@@ -449,12 +458,13 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         });
     }
     private void manage(){
-        screen="manage";base();heading("Administrar","Categorías, respaldo y seguridad",this::home);LinearLayout p=scrolling();
+        leaveLan();screen="manage";base();heading("Administrar","Categorías, respaldo y seguridad",this::home);LinearLayout p=scrolling();
         pair(p,"Seguridad",this::security,"Buscar actualizaciones",this::updateCheck);
         action(p,"+  Crear categoría",true,()->askText("Categoría nueva","Nombre",s->{try{if(s.equals("Todas")||catalog.cats().has(s))throw new IOException("La categoría ya existe");catalog.category(s,null);manage();}catch(Exception e){error(e);}}));
         for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);action(p,cat+" · "+f.length()+" campos",false,()->fieldSettings(cat));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
         action(p,"Importar colección",true,this::importFile);
+        action(p,"Sincronización por red local",true,this::lanPanel);
         pair(p,"Exportar para sincronizar",()->exportFile(EXPORT_KATALOG),"Sincronizar archivo",this::syncFile);
         action(p,"Respaldo completo .katalog",false,()->exportFile(EXPORT_KATALOG));
         action(p,"Respaldo completo ZIP",false,()->exportFile(EXPORT_ZIP));
@@ -464,7 +474,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.8.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.9.0  ·  Desarrollo",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
@@ -521,14 +531,108 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "Sí / No":case "Lista":List<String> options=new ArrayList<>();if(!r.optBoolean("required"))options.add("— Sin valor —");if(r.optString("type").equals("Sí / No"))options.addAll(Arrays.asList("Sí","No"));else{JSONArray a=r.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)options.add(a.optString(i));}e.setFocusable(false);e.setOnClickListener(v->choose("Elegir opción",options,s->e.setText(s.equals("— Sin valor —")?"":s)));break;
         }
     }
+    private LanSync.Profiles lanProfiles()throws Exception{return new LanSync.Profiles(getSharedPreferences("lan-private",MODE_PRIVATE).getString("profiles","{}"));}
+    private void saveLan(LanSync.Profiles profiles)throws IOException{if(!getSharedPreferences("lan-private",MODE_PRIVATE).edit().putString("profiles",profiles.json()).commit())throw new IOException("No se pudo guardar la vinculación");}
+    private void stopLanHost(){lanGeneration++;if(lanHost!=null){lanHost.close();lanHost=null;}}
+    private void leaveLan(){stopLanHost();lanAuto=null;lanHandler.removeCallbacks(lanTick);if(lanPending!=null&&!busy){lanPending.close();lanPending=null;}}
+    private void scheduleLan(){lanHandler.removeCallbacks(lanTick);if(lanAuto!=null&&resumed&&!locked)lanHandler.postDelayed(lanTick,120000);}
+    private void lanPanel(){
+        stopLanHost();screen="lan";base();heading("Red local","Conecta dos dispositivos en la misma red",this::manage);LinearLayout p=scrolling();
+        label(p,"Inicia un anfitrión en uno de los dispositivos. Vincula el otro mediante QR o código, y sincroniza desde él. Mantén ambos paneles abiertos.",14,muted,false);gap(p,10);
+        try{
+            LanSync.Profiles profiles=lanProfiles();
+            if(profiles.last()>0)label(p,"Último intercambio local: "+java.text.DateFormat.getDateTimeInstance().format(new Date(profiles.last())),14,green,false);
+            label(p,"Ofrecer mi catálogo",19,text,true);gap(p,6);
+            action(p,"+ Nuevo dispositivo autorizado",true,()->askText("Autorizar otro dispositivo","Ej. Computadora",n->{try{LanSync.Profiles pr=lanProfiles();pr.addHost(n);saveLan(pr);lanHostOptions(n);}catch(Exception e){error(e);}}));
+            for(String n:profiles.names(true)){label(p,n,15,text,true);pair(p,"Iniciar anfitrión",()->lanHostOptions(n),"Revocar",()->forgetLan(n,true));}
+            gap(p,12);label(p,"Conectarme a otro catálogo",19,text,true);gap(p,6);
+            pair(p,"Escanear QR",()->{lanAuto=null;lanScanning=true;new IntentIntegrator(this).setDesiredBarcodeFormats(Collections.singletonList("QR_CODE")).setPrompt("Escanea el QR de Katalog").setBeepEnabled(false).setOrientationLocked(false).initiateScan();},"Pegar código",()->saveLanLink("",null));
+            for(String n:profiles.names(false)){
+                label(p,n+" · "+profiles.client(n).endpoint(),15,text,true);
+                pair(p,"Sincronizar ahora",()->{lanAuto=null;lanPull(n,false);},n.equals(lanAuto)?"Detener auto":"Auto cada 2 min",()->{if(n.equals(lanAuto)){lanAuto=null;lanPanel();}else{lanAuto=n;lanPanel();lanPull(n,true);}});
+                pair(p,"Actualizar código",()->saveLanLink("",n),"Desvincular",()->forgetLan(n,false));
+            }
+            if(lanAuto!=null)label(p,"Automático activo: "+lanAuto+" · solo mientras esta pantalla esté abierta y desbloqueada. Borrados y conflictos siempre se revisan.",13,green,false);
+        }catch(Exception e){error(e);}
+        gap(p,8);label(p,"El código es una clave privada. No lo compartas fuera de tus dispositivos. No se necesita cuenta, nube ni abrir puertos del router.",13,muted,false);scheduleLan();
+    }
+    private void forgetLan(String label,boolean host){
+        secureDialog().setTitle(host?"Revocar autorización":"Desvincular dispositivo").setMessage("Se quitará la clave guardada. No se eliminará ninguna ficha.").setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(a,b)->{try{LanSync.Profiles p=lanProfiles();p.remove(host,label);saveLan(p);if(label.equals(lanAuto))lanAuto=null;lanPanel();}catch(Exception e){error(e);}}).show();
+    }
+    private void saveLanLink(String scanned,String existing){
+        LinearLayout form=col();form.setPadding(d(14),d(5),d(14),d(5));EditText name=input(existing==null?"":existing,"Nombre del dispositivo",false),code=input(scanned,"Pega el código katalog-lan://…",true);form.addView(name);gap(form,8);form.addView(code);if(existing!=null)name.setEnabled(false);
+        AlertDialog dialog=secureDialog().setTitle("Vincular anfitrión").setView(form).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).create();dialog.setOnShowListener(v->{if(dialog.getWindow()!=null)dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{try{LanSync.Peer peer=LanSync.Peer.parse(code.getText().toString());LanSync.Profiles pr=lanProfiles();pr.saveClient(name.getText().toString(),peer);saveLan(pr);dialog.dismiss();lanPanel();}catch(Exception e){code.setError(e.getMessage());}});});dialog.show();
+    }
+    private void lanHostOptions(String name){
+        try{List<String> ips=LanSync.addresses();if(ips.isEmpty()){notice("No se detectó una IPv4 privada. Conecta el dispositivo a Wi-Fi.");return;}
+            choose("Dirección de red local",ips,address->secureDialog().setTitle("Recepción de cambios").setMessage("Puedes revisar cada propuesta, o aceptar automáticamente altas y actualizaciones sin conflictos ni borrados mientras el anfitrión esté abierto.").setNegativeButton("Cancelar",null).setNeutralButton("Revisar todo",(a,b)->startLanHost(name,address,false)).setPositiveButton("Aceptar cambios seguros",(a,b)->startLanHost(name,address,true)).show());
+        }catch(Exception e){error(e);}
+    }
+    private void startLanHost(String name,String address,boolean auto){
+        stopLanHost();lanAuto=null;lanHandler.removeCallbacks(lanTick);final int generation=lanGeneration;
+        try{LanSync.Peer peer=new LanSync.Peer(address,LanSync.PORT,lanProfiles().hostKey(name));
+            task("Abriendo anfitrión…",()->new LanSync.Host(peer,catalog.data,getCacheDir(),catalog.photos::raw,
+                received->runOnUiThread(()->{
+                    if(generation!=lanGeneration||!resumed||locked||!screen.equals("lanhost")||isDestroyed()){received.close();return;}
+                    stopLanHost();try{SyncSource source=new SyncSource();source.received=received;source.manifest=received.manifest;source.plan=SyncEngine.plan(catalog.data,source.manifest.catalog);source.hostLabel=name;source.hostAddress=address;source.hostAuto=auto;lanPending=source;handleLanSource(source,auto);}catch(Exception e){received.close();error(e);lanPanel();}
+                }),message->runOnUiThread(()->{if(generation==lanGeneration&&resumed)notice(message);})),host->{
+                    if(generation!=lanGeneration||!resumed||locked){host.close();lanPanel();return;}lanHost=host;
+                    screen="lanhost";base();heading("Anfitrión activo",peer.endpoint(),this::lanPanel);LinearLayout p=scrolling();
+                    label(p,"Dispositivo autorizado: "+name,19,green,true);label(p,"Escanea el QR desde el otro Katalog. La clave permite consultar y ofrecer cambios al catálogo mientras esta pantalla esté abierta.",14,muted,false);
+                    try{com.google.zxing.common.BitMatrix m=new com.google.zxing.MultiFormatWriter().encode(peer.invite(),com.google.zxing.BarcodeFormat.QR_CODE,440,440);Bitmap qr=Bitmap.createBitmap(440,440,Bitmap.Config.ARGB_8888);int[] pixels=new int[440*440];for(int y=0;y<440;y++)for(int x=0;x<440;x++)pixels[y*440+x]=m.get(x,y)?Color.BLACK:Color.WHITE;qr.setPixels(pixels,0,440,0,0,440,440);ImageView img=new ImageView(this);img.setImageBitmap(qr);img.setAdjustViewBounds(true);img.setScaleType(ImageView.ScaleType.FIT_CENTER);p.addView(img,new LinearLayout.LayoutParams(-1,d(250)));}catch(Exception e){label(p,"QR no disponible; utiliza el código.",14,accent,false);}
+                    action(p,"Copiar código privado",false,()->{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);ClipData clip=ClipData.newPlainText("Katalog LAN",peer.invite());if(Build.VERSION.SDK_INT>=33){PersistableBundle extras=new PersistableBundle();extras.putBoolean("android.content.extra.IS_SENSITIVE",true);clip.getDescription().setExtras(extras);}clipboard.setPrimaryClip(clip);notice("Código copiado; compártelo solo con tu dispositivo.");});
+                    label(p,auto?"Aceptación automática de cambios seguros · borrados y conflictos requieren revisión.":"Cada propuesta recibida se revisará antes de guardarla.",14,muted,false);gap(p,8);action(p,"Detener anfitrión",true,this::lanPanel);host.start();
+                });
+        }catch(Exception e){error(e);}
+    }
+    private void lanPull(String name,boolean auto){
+        if(busy||locked||!resumed)return;
+        try{LanSync.Peer peer=lanProfiles().client(name);
+            task("Conectando con "+name+"…",()->{
+                SyncSource source=new SyncSource();source.peer=peer;
+                try{source.received=LanSync.pull(peer,getCacheDir(),catalog.photos::raw);source.manifest=source.received.manifest;source.plan=SyncEngine.plan(catalog.data,source.manifest.catalog);return source;}catch(Exception e){source.close();if(auto)return null;throw e;}
+            },source->{if(source==null){notice("Anfitrión no disponible; se volverá a intentar.");scheduleLan();return;}lanPending=source;handleLanSource(source,auto);});
+        }catch(Exception e){error(e);}
+    }
+    private void handleLanSource(SyncSource source,boolean auto){
+        lanHandler.removeCallbacks(lanTick);
+        try{if(LanSync.current(catalog.data,source.manifest.catalog)){
+            source.close();lanPending=null;LanSync.Profiles p=lanProfiles();p.mark();saveLan(p);notice("Catálogos al día");
+            if(source.hostLabel!=null&&source.hostAuto)startLanHost(source.hostLabel,source.hostAddress,true);else lanPanel();return;
+        }}catch(Exception e){error(e);}
+        if(auto&&source.plan.conflicts.isEmpty()&&source.plan.deletions==0){
+            // Keep a retryable review screen even if local disk validation fails.
+            reviewSync(source,new LinkedHashMap<>());task("Aplicando cambios seguros…",()->applySyncSource(source,new LinkedHashMap<>()),result->completeSync(source,result));
+        }else{lanAuto=null;reviewSync(source,new LinkedHashMap<>());}
+    }
     private void syncFile(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,SYNC_IMPORT);
     }
     private static final class SyncSource{
         PortableArchive.Manifest manifest;SyncEngine.Plan plan;Uri uri;
+        LanSync.Received received;LanSync.Peer peer;String hostLabel,hostAddress;boolean hostAuto;
+        boolean network(){return received!=null;}
+        void close(){if(received!=null)received.close();}
+    }
+    private InputStream syncInput(SyncSource source)throws Exception{return source.network()?new FileInputStream(source.received.file):getContentResolver().openInputStream(source.uri);}
+    private void cancelSync(SyncSource source){if(source.network()){source.close();lanPending=null;lanAuto=null;lanPanel();}else manage();}
+    private String applySyncSource(SyncSource source,Map<String,SyncEngine.Choice> choices)throws Exception{
+        SyncEngine.Plan plan=source.plan;JSONObject merged=plan.resolve(choices,catalog.device);Set<String> needed=PortableArchive.references(merged),created=new HashSet<>();boolean success=false;
+        try{try(InputStream in=syncInput(source)){PortableArchive.read(in,source.manifest,(id,bytes)->{if(needed.contains(id))catalog.photos.store(bytes,created);});}
+            catalog.applySync(merged,plan.base);success=true;
+        }finally{if(!success)catalog.discardCreated(created);}
+        if(source.peer!=null){try{LanSync.push(source.peer,catalog.data,catalog.photos::raw);}catch(Exception e){return "Cambios guardados localmente. El otro dispositivo no recibió la respuesta; vuelve a sincronizar.";}return "Guardado localmente · propuesta recibida por el anfitrión. Revisa su pantalla.";}
+        return "Sincronización completa · "+merged.getJSONArray("items").length()+" fichas";
+    }
+    private void completeSync(SyncSource source,String result){
+        if(!source.network()){manage();notice(result);return;}
+        source.close();lanPending=null;try{LanSync.Profiles p=lanProfiles();p.mark();saveLan(p);}catch(Exception ignored){}
+        notice(result);
+        if(source.hostLabel!=null&&source.hostAuto&&resumed&&!locked)startLanHost(source.hostLabel,source.hostAddress,true);
+        else lanPanel();
     }
     private void reviewSync(SyncSource source,Map<String,SyncEngine.Choice> choices){
-        screen="sync";base();heading("Sincronizar","Intercambio local · revisión antes de aplicar",this::manage);LinearLayout p=scrolling();
+        screen="sync";base();heading("Sincronizar",source.network()?"Red local · "+source.received.photosTransferred+" fotos nuevas recibidas":"Intercambio local · revisión antes de aplicar",()->cancelSync(source));LinearLayout p=scrolling();
         SyncEngine.Plan plan=source.plan;label(p,plan.additions+" nuevas · "+plan.updates+" actualizadas · "+plan.deletions+" eliminadas",17,green,true);
         label(p,plan.unchanged+" sin cambios · "+plan.conflicts.size()+" conflictos",14,muted,false);gap(p,10);
         label(p,"Las fichas ausentes de un archivo no se eliminan. Los borrados explícitos sincronizados se muestran en el resumen. Las definiciones de campos locales prevalecen si difieren.",14,muted,false);gap(p,12);
@@ -541,12 +645,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         }
         gap(root,8);action(root,"Aplicar sincronización",true,()->{
             if(choices.size()!=plan.conflicts.size()){notice("Resuelve todos los conflictos");return;}
-            secureDialog().setTitle("Confirmar sincronización").setMessage("Se aplicarán los cambios y borrados revisados. Se recomienda conservar un respaldo previo.").setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(a,b)->task("Verificando y sincronizando…",()->{
-                JSONObject merged=plan.resolve(choices,catalog.device);Set<String> needed=PortableArchive.references(merged),created=new HashSet<>();boolean success=false;
-                try{try(InputStream in=getContentResolver().openInputStream(source.uri)){PortableArchive.read(in,source.manifest,(id,bytes)->{if(needed.contains(id))catalog.photos.store(bytes,created);});}
-                    catalog.applySync(merged,plan.base);success=true;return merged.getJSONArray("items").length();
-                }finally{if(!success)catalog.discardCreated(created);}
-            },count->{manage();notice("Sincronización completa · "+count+" fichas");})).show();
+            secureDialog().setTitle("Confirmar sincronización").setMessage("Se aplicarán los cambios y borrados revisados. Se recomienda conservar un respaldo previo.").setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(a,b)->task("Verificando y sincronizando…",()->applySyncSource(source,choices),result->completeSync(source,result))).show();
         });
     }
     private void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
@@ -662,7 +761,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private void handleResult(int request,int result,Intent intent){
         IntentResult scanned=IntentIntegrator.parseActivityResult(request,result,intent);
-        if(scanned!=null){if(draft!=null&&scanned.getContents()!=null)scanned(scanned.getContents());return;}
+        if(scanned!=null){if(lanScanning){lanScanning=false;if(scanned.getContents()!=null)saveLanLink(scanned.getContents(),null);else lanPanel();return;}if(draft!=null&&scanned.getContents()!=null)scanned(scanned.getContents());return;}
         if(request==CAMERA){File file=captureFile;captureFile=null;
             if(result==RESULT_OK&&draft!=null&&file!=null&&file.length()>0){addPhotoUri(FileProvider.getUriForFile(this,getPackageName()+".camera",file),file);}
             else{if(file!=null)file.delete();if(result==RESULT_OK)notice("No se recibió la fotografía");}return;
@@ -804,5 +903,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,8);label(p,"Series y tomos",20,text,true);gap(p,8);if(a.series.isEmpty())label(p,"Añade serie, número y total en las fichas.",14,muted,false);
         for(CollectorTools.Series s:a.series){label(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition),16,text,true);label(p,s.summary(),14,muted,false);gap(p,9);}
     }
-    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("security")||screen.equals("updates")||screen.equals("sync")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("lanhost")){lanPanel();return;}if(screen.equals("lan")){manage();return;}if(screen.equals("sync")&&lanPending!=null){cancelSync(lanPending);return;}if(screen.equals("security")||screen.equals("updates")||screen.equals("sync")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }

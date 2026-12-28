@@ -1,5 +1,9 @@
 # Registro de cambios
  
+## 0.9.0
+
+- Red local bidireccional para Android, Linux y Windows, vinculación QR/código con claves aleatorias revocables, transporte autenticado AES-GCM, perfiles guardados, revisión causal y transferencia de fotografías faltantes. Modo seguro automático cada dos minutos en primer plano; borrados y conflictos siempre requieren revisión. Los respaldos existentes se conservan.
+
 ## 0.8.0
 
 - Katalog Desktop para Linux y Windows: inventario, fichas, filtros, editor, carátulas y CSV; sincronización bidireccional por archivos .katalog, revisión de conflictos y borrados explícitos con relojes vectoriales. Compilaciones portables x64 y JAR. Sincronización manual, no en segundo plano.
