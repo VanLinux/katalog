@@ -1,5 +1,9 @@
 # Registro de cambios
  
+## 0.6.0
+
+- Filtros combinados y búsqueda normalizada, panel estadístico global o filtrado, adquisiciones por mes, evolución de valores conocidos por moneda, recuento de ejemplares, lectura y reportes imprimibles HTML/CSV. Diseño de inicio compacto y vista adaptable; mantiene el esquema de datos y los respaldos existentes.
+ 
 ## 0.5.0
 
 - Búsqueda por título, autor, ISBN o código de barras en Open Library, Google Books y MusicBrainz, selección de resultados, vista previa, fuente de metadatos y carátula opcional. Discogs se abre en su sitio web; las búsquedas de cómics y manga aprovechan las fuentes bibliográficas.

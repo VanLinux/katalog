@@ -2,9 +2,12 @@
 
 Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.5.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.6.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Filtros combinados: categorías y estados múltiples, autor, género, etiquetas, ubicación, campos personalizados, año, fecha y precio de adquisición (por moneda), portada y lectura. Búsqueda sin distinguir acentos, términos en cualquier orden y equivalencias ISBN.
+- Panel estadístico para el catálogo completo o el filtro activo: composición, estados, ejemplares, lectura, adquisiciones mensuales, importes por moneda y gráfica de valoraciones históricas. Reportes HTML imprimible, indicadores CSV e inventario CSV; sin fotografías ni notas privadas.
+- Inicio compacto y cuadrícula adaptable; opciones de orden adicionales y edición masiva desde el menú de vista.
 - Búsqueda opcional de metadatos por título, autor o código: Open Library, Google Books (clave API propia) y MusicBrainz, selección de resultados de edición, vista previa, fuente y carátula opcional; enlace de búsqueda en Discogs. La integración bibliográfica también sirve para cómics y mangas con ediciones indexadas.
 - Ficha de detalle, vistas dinámicas, series por categoría y edición, préstamos con devolución e historial, progreso de lectura, deseos priorizados, valoraciones históricas y edición masiva de campos descriptivos.
 - Campos especializados tipados, obligatorios y reordenables por categoría. Las reglas se incluyen en JSON, respaldo completo y CSV por ficha; al importar se conservan configuraciones de campo existentes.

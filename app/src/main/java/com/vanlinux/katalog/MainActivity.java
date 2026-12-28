@@ -22,7 +22,7 @@ import java.io.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37;
+    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40;
     private Catalog catalog;
     private static final String IDENTIFIER="Identificador (ISBN / ISSN / EAN / UPC)";
     private File captureFile;
@@ -32,7 +32,9 @@ public class MainActivity extends Activity {
     private int bg, surface, text, muted, accent, green, line;
     private LinearLayout root, results, photoStrip;
     private ScrollView content;
-    private String category="Todas", status="Todos", query="", sort="Recientes", screen="home";
+    private String query="", sort="Recientes", screen="home";
+    private CatalogFilter advanced=new CatalogFilter();
+    private boolean statsFiltered=false,reportFiltered=false;
     private JSONObject draft;
     private final Map<String, EditText> inputs=new LinkedHashMap<>();
     private Spinner stateInput;
@@ -43,6 +45,7 @@ public class MainActivity extends Activity {
         colors();
         try {
             catalog=new Catalog(this);
+            if(state!=null){query=state.getString("searchQuery","");sort=state.getString("sort","Recientes");statsFiltered=state.getBoolean("statsFiltered");reportFiltered=state.getBoolean("reportFiltered");try{advanced=CatalogFilter.fromJson(new JSONObject(state.getString("advanced","{}")));}catch(Exception ignored){advanced=new CatalogFilter();}}
             if(state!=null&&state.getString("draft")!=null){
                 draft=new JSONObject(state.getString("draft"));
                 String capture=state.getString("capture");if(capture!=null)captureFile=new File(capture);
@@ -53,6 +56,7 @@ public class MainActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle b){
         super.onSaveInstanceState(b);
+        b.putString("searchQuery",query);b.putString("sort",sort);b.putBoolean("statsFiltered",statsFiltered);b.putBoolean("reportFiltered",reportFiltered);try{b.putString("advanced",advanced.toJson().toString());}catch(Exception ignored){}
         if(draft!=null&&screen.equals("editor")){collect();b.putString("draft",draft.toString());}
         if(captureFile!=null)b.putString("capture",captureFile.getAbsolutePath());
     }
@@ -67,7 +71,7 @@ public class MainActivity extends Activity {
             runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(catalog!=null)catalog.close();return;}progress.dismiss();if(err!=null)error(err);else completed.accept(result);});
         },"katalog-worker").start();
     }
-    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(catalog!=null&&screen.equals("home"))home();}
+    @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(catalog!=null&&screen.equals("home"))home();else if(catalog!=null&&screen.equals("stats"))stats();}
     private int d(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
     private int c(String s){return Color.parseColor(s);}
     private void colors(){
@@ -111,34 +115,35 @@ public class MainActivity extends Activity {
     private void notice(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     private void error(Exception e){new AlertDialog.Builder(this).setTitle("No se pudo completar").setMessage(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()).setPositiveButton("Aceptar",null).show();}
     private void home(){
-        screen="home";draft=null;pageLimit=48;base();heading("katalog","Tu colección personal",null);
-        LinearLayout top=row();
-        TextView total=label(top,catalog.items().length()+" registros",15,green,true);total.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-        top.addView(button(dark?"Modo claro":"Modo oscuro",false,()->{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();colors();home();}));root.addView(top);gap(root,12);
+        screen="home";draft=null;pageLimit=48;base();
+        LinearLayout top=row();TextView title=label(top,"katalog",30,text,true);title.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        top.addView(button(dark?"Modo claro":"Modo oscuro",false,()->{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();colors();home();}));root.addView(top);gap(root,8);
         EditText search=input(query,"Buscar título, autor, ISBN, etiqueta…",false);root.addView(search);gap(root,8);
-        pair(root,"Categoría: "+category,()->{List<String> a=new ArrayList<>(Arrays.asList("Todas"));a.addAll(catalog.categories());choose("Categoría",a,s->{category=s;home();});},
-            "Estado: "+status,()->{List<String> a=new ArrayList<>(Arrays.asList("Todos"));a.addAll(Arrays.asList(Catalog.STATES));choose("Estado",a,s->{status=s;home();});});
-        pair(root,sort,()->choose("Ordenar",Arrays.asList("Recientes","Título A–Z","Título Z–A","Año"),s->{sort=s;home();}),
-            grid?"Vista: carátulas":"Vista: lista",()->{grid=!grid;getPreferences(0).edit().putBoolean("grid",grid).apply();home();});
+        pair(root,"Filtros"+(advanced.count()>0?" ("+advanced.count()+")":""),this::filters,(grid?"Carátulas":"Lista")+" · Opciones",this::options);
+        if(advanced.count()>0){LinearLayout active=row();TextView summary=label(active,advanced.description(""),12,muted,false);summary.setMaxLines(2);summary.setEllipsize(TextUtils.TruncateAt.END);summary.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));active.addView(button("Quitar",false,()->{advanced=new CatalogFilter();home();}));root.addView(active);gap(root,5);}
         results=scrolling();populate();
         search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){query=s.toString();pageLimit=48;populate();} public void afterTextChanged(Editable e){}});
-        gap(root,8);action(root,"+  Nuevo registro",true,this::newItem);
-        pair(root,"Colecciones",this::collections,"Estadísticas",this::stats);
-        pair(root,"Editar varias",this::batch,"Administrar",this::manage);
+        gap(root,6);action(root,"+  Nuevo registro",true,this::newItem);
+        triple(root,"Colecciones",this::collections,"Estadísticas",this::stats,"Administrar",this::manage);
     }
     private List<JSONObject> filtered(){
-        List<JSONObject> all=catalog.list();String q=query.trim().toLowerCase(Locale.ROOT);
-        all.removeIf(o->(!category.equals("Todas")&&!category.equals(o.optString("category")))||(!status.equals("Todos")&&!status.equals(Catalog.field(o,"Estado")))||(!q.isEmpty()&&!(o.optString("category")+" "+o.optJSONObject("fields")).toLowerCase(Locale.ROOT).contains(q)));
-        Comparator<JSONObject> byTitle=Comparator.comparing(o->Catalog.title(o).toLowerCase(Locale.ROOT));
-        if(sort.equals("Título A–Z"))all.sort(byTitle);else if(sort.equals("Título Z–A"))all.sort(byTitle.reversed());else if(sort.equals("Año"))all.sort(Comparator.comparing(o->Catalog.field(o,"Año")));else all.sort(Comparator.comparingLong((JSONObject o)->o.optLong("updatedAt")).reversed());
+        List<JSONObject> all=catalog.list();all.removeIf(o->!advanced.matches(o,query));
+        Comparator<JSONObject> byTitle=Comparator.comparing(o->CatalogFilter.norm(Catalog.title(o)));
+        if(sort.equals("Título A–Z"))all.sort(byTitle);else if(sort.equals("Título Z–A"))all.sort(byTitle.reversed());
+        else if(sort.equals("Año"))all.sort(Comparator.comparing((JSONObject o)->CatalogFilter.year(Catalog.field(o,"Año")),Comparator.nullsLast(Comparator.naturalOrder())).thenComparing(byTitle));
+        else if(sort.equals("Autor A–Z"))all.sort(Comparator.comparing((JSONObject o)->CatalogFilter.norm(Catalog.field(o,"Autor / artista"))).thenComparing(byTitle));
+        else if(sort.equals("Adquisición reciente"))all.sort(Comparator.comparing((JSONObject o)->CatalogFilter.date(Catalog.field(o,"Fecha de adquisición")),Comparator.nullsLast(Comparator.reverseOrder())).thenComparing(byTitle));
+        else if(sort.equals("Categoría"))all.sort(Comparator.comparing((JSONObject o)->CatalogFilter.norm(o.optString("category"))).thenComparing(byTitle));
+        else all.sort(Comparator.comparingLong((JSONObject o)->o.optLong("updatedAt")).reversed());
         return all;
     }
     private void populate(){
         results.removeAllViews();List<JSONObject> all=filtered();
+        label(results,all.size()+" de "+catalog.items().length()+" fichas",13,muted,false);gap(results,6);
         if(all.isEmpty()){gap(results,24);label(results,catalog.items().length()==0?"Tu colección empieza aquí":"No hay coincidencias",21,text,true);gap(results,8);label(results,catalog.items().length()==0?"Añade tu primer libro, disco, cómic u otro objeto.":"Cambia los filtros o la búsqueda.",15,muted,false);return;}
         int shown=Math.min(pageLimit,all.size());
         int width=(int)(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density);
-        int cols=grid?Math.max(2,Math.min(5,(width-24)/165)):1;
+        int cols=grid?Math.max(1,Math.min(6,(width-36)/145)):1;
         LinearLayout r=null;
         for(int i=0;i<shown;i++){if(i%cols==0){r=row();r.setGravity(Gravity.TOP);results.addView(r);gap(results,10);}
             JSONObject item=all.get(i);LinearLayout card=grid?col():row();card.setPadding(d(10),d(10),d(10),d(10));card.setBackground(shape(surface,12));card.setOnClickListener(v->detail(item));card.setClickable(true);card.setFocusable(true);
@@ -317,7 +322,7 @@ public class MainActivity extends Activity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.5.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.6.0  ·  Desarrollo",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
@@ -378,11 +383,12 @@ public class MainActivity extends Activity {
     private void exportFile(int req){
         boolean archive=req==EXPORT_ZIP||req==EXPORT_KATALOG;
         Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        i.setType(req==EXPORT_KATALOG?"application/octet-stream":archive?"application/zip":req==EXPORT_JSON?"application/json":"text/csv");
+        i.setType(req==REPORT_HTML?"text/html":req==EXPORT_KATALOG?"application/octet-stream":archive?"application/zip":req==EXPORT_JSON?"application/json":"text/csv");
         i.addCategory(Intent.CATEGORY_OPENABLE);
         String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date());
-        String extension=req==EXPORT_KATALOG?".katalog":req==EXPORT_ZIP?".zip":req==EXPORT_JSON?".json":".csv";
-        i.putExtra(Intent.EXTRA_TITLE,"katalog-"+date+extension);
+        String extension=req==REPORT_HTML?".html":req==EXPORT_KATALOG?".katalog":req==EXPORT_ZIP?".zip":req==EXPORT_JSON?".json":".csv";
+        String kind=req==REPORT_HTML?"reporte-":req==REPORT_METRICS?"indicadores-":req==REPORT_INVENTORY?"inventario-":"";
+        i.putExtra(Intent.EXTRA_TITLE,"katalog-"+kind+date+extension);
         startActivityForResult(i,req);
     }
     private static final class ImportSource {
@@ -496,6 +502,17 @@ public class MainActivity extends Activity {
                 if(source.csv!=null)mappingScreen(source,source.csv.defaults(),"Libros");
                 else previewImport(source,null,ImportPlanner.Mode.PRESERVE_COPIES,this::manage);
             });
+        }else if(request==REPORT_HTML||request==REPORT_METRICS||request==REPORT_INVENTORY){
+            List<JSONObject> items=reportFiltered?filtered():catalog.list();
+            String scope=reportFiltered?"Filtro actual · "+advanced.description(query):"Catálogo completo";
+            task("Exportando reporte…",()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("No se pudo abrir destino");
+                    Writer writer=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8));
+                    if(request==REPORT_INVENTORY)CatalogReport.inventory(items,writer);
+                    else{CatalogAnalytics a=new CatalogAnalytics(items);if(request==REPORT_HTML)CatalogReport.html(items,a,scope,writer);else CatalogReport.metrics(a,scope,writer);}
+                }return true;
+            },ok->notice("Reporte exportado · "+items.size()+" fichas"));
         }else if(request==EXPORT_JSON||request==EXPORT_CSV||request==EXPORT_CSV_DATA||request==EXPORT_ZIP||request==EXPORT_KATALOG){
             task("Exportando respaldo…",()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
@@ -509,27 +526,105 @@ public class MainActivity extends Activity {
             },ok->notice("Respaldo exportado"));
         }
     }
-    private void stats(){
-        screen="stats";base();heading("Estadísticas","Resumen de tu catálogo",this::home);LinearLayout p=scrolling();
-        Map<String,Integer> counts=new LinkedHashMap<>(),states=new LinkedHashMap<>();Map<String,Double> prices=new TreeMap<>(),values=new TreeMap<>();
-        Map<String,TreeSet<Integer>> series=new TreeMap<>();Map<String,Integer> totals=new TreeMap<>();
-        for(JSONObject o:catalog.list()){
-            counts.merge(o.optString("category"),1,Integer::sum);states.merge(Catalog.field(o,"Estado"),1,Integer::sum);
-            if(!Arrays.asList("Deseado","Reservado","Vendido").contains(Catalog.field(o,"Estado"))){
-                String currency=Catalog.field(o,"Moneda").trim().toUpperCase(Locale.ROOT);if(currency.isEmpty())currency="Sin moneda";
-                addMoney(prices,currency,Catalog.field(o,"Precio"));addMoney(values,Catalog.field(o,"Moneda de valoración").isEmpty()?currency:Catalog.field(o,"Moneda de valoración"),Catalog.field(o,"Valor estimado"));
-                String s=Catalog.field(o,"Serie");if(!s.isEmpty()){String k=o.optString("category")+" · "+s+" · "+Catalog.field(o,"Edición");TreeSet<Integer> set=series.computeIfAbsent(k,x->new TreeSet<>());
-                    try{int n=Integer.parseInt(Catalog.field(o,"Número / tomo"));if(n>0)set.add(n);}catch(Exception ignored){}try{int n=Integer.parseInt(Catalog.field(o,"Total de tomos"));if(n>0)totals.merge(k,n,Math::max);}catch(Exception ignored){}}
-            }
-        }
-        label(p,String.valueOf(catalog.items().length()),42,green,true);label(p,"Registros en el catálogo",15,muted,false);gap(p,20);
-        label(p,"Distribución por categoría",20,text,true);gap(p,8);
-        for(Map.Entry<String,Integer> e:counts.entrySet()){label(p,e.getKey()+"  ·  "+e.getValue(),15,text,false);ProgressBar b=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);b.setMax(Math.max(1,catalog.items().length()));b.setProgress(e.getValue());p.addView(b,new LinearLayout.LayoutParams(-1,d(12)));gap(p,8);}
-        gap(p,12);label(p,"Estados",20,text,true);for(Map.Entry<String,Integer> e:states.entrySet())label(p,e.getKey()+": "+e.getValue(),15,muted,false);
-        gap(p,16);label(p,"Importes declarados (colección)",20,text,true);for(String k:prices.keySet())label(p,"Adquisiciones: "+k+" "+String.format(Locale.US,"%,.2f",prices.get(k)),15,text,false);for(String k:values.keySet())label(p,"Valor estimado: "+k+" "+String.format(Locale.US,"%,.2f",values.get(k)),15,text,false);
-        gap(p,16);label(p,"Series y tomos",20,text,true);if(series.isEmpty())label(p,"Añade serie, número y total de tomos en la ficha.",14,muted,false);
-        for(String k:series.keySet()){TreeSet<Integer> owned=series.get(k);Integer total=totals.get(k);label(p,k,16,text,true);if(total==null)label(p,owned.size()+" tomos registrados",14,muted,false);else{int n=owned.headSet(total,true).size();label(p,n+" de "+total+" tomos",14,green,true);if(total<=500){ArrayList<String> missing=new ArrayList<>();for(int i=1;i<=total;i++)if(!owned.contains(i))missing.add(String.valueOf(i));label(p,missing.isEmpty()?"Completa":"Faltantes: "+String.join(", ",missing),14,muted,false);}}gap(p,12);}
+    private void triple(LinearLayout p,String a,Runnable x,String b,Runnable y,String c,Runnable z){
+        LinearLayout r=row();String[] names={a,b,c};Runnable[] actions={x,y,z};for(int i=0;i<3;i++){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);if(i>0)lp.setMargins(d(6),0,0,0);r.addView(button(names[i],false,actions[i]),lp);}p.addView(r);gap(p,6);
     }
-    private void addMoney(Map<String,Double> m,String k,String value){try{double n=Double.parseDouble(value);if(Double.isFinite(n)&&n>=0)m.merge(k,n,Double::sum);}catch(Exception ignored){}}
+    private void options(){
+        choose("Vista y acciones",Arrays.asList("Ordenar: "+sort,grid?"Cambiar a lista":"Cambiar a carátulas","Editar varias fichas","Exportar inventario filtrado","Cambiar tema"),v->{
+            if(v.startsWith("Ordenar"))choose("Ordenar",Arrays.asList("Recientes","Título A–Z","Título Z–A","Año","Autor A–Z","Adquisición reciente","Categoría"),s->{sort=s;home();});
+            else if(v.startsWith("Cambiar a")){grid=!grid;getPreferences(0).edit().putBoolean("grid",grid).apply();home();}
+            else if(v.startsWith("Editar"))batch();
+            else if(v.startsWith("Exportar")){reportFiltered=true;exportFile(REPORT_INVENTORY);}
+            else{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();colors();home();}
+        });
+    }
+    private void selectMany(String title,List<String> values,Set<String> selected,Runnable done){
+        boolean[] checked=new boolean[values.size()];for(int i=0;i<values.size();i++)checked[i]=selected.contains(values.get(i));
+        new AlertDialog.Builder(this).setTitle(title).setMultiChoiceItems(values.toArray(new String[0]),checked,(dlg,i,on)->checked[i]=on)
+            .setNegativeButton("Cancelar",null).setNeutralButton("Todas / todos",(dlg,x)->{selected.clear();done.run();})
+            .setPositiveButton("Aceptar",(dlg,x)->{selected.clear();for(int i=0;i<values.size();i++)if(checked[i])selected.add(values.get(i));done.run();}).show();
+    }
+    private EditText filterInput(LinearLayout p,String name,String v,String hint){
+        label(p,name,13,muted,true);EditText e=input(v,hint,false);p.addView(e);gap(p,8);return e;
+    }
+    private Spinner filterSpinner(LinearLayout p,String name,List<String> values,String selected){
+        label(p,name,13,muted,true);Spinner s=spinner(values,selected);p.addView(s,new LinearLayout.LayoutParams(-1,d(48)));gap(p,8);return s;
+    }
+    private String value(EditText e){return e.getText().toString().trim();}
+    private String selectLabel(String title,Set<String> s){return title+": "+(s.isEmpty()?"Todas / todos":s.size()==1?s.iterator().next():s.size()+" seleccionados");}
+    private void filters(){
+        screen="filters";final CatalogFilter f;
+        try{f=CatalogFilter.fromJson(advanced.toJson());}catch(Exception e){error(e);home();return;}
+        base();heading("Filtros","Combina criterios; dentro de cada grupo basta una coincidencia.",this::home);LinearLayout p=scrolling();
+        TextView cats=button(selectLabel("Categorías",f.categories),false,()->{});cats.setOnClickListener(v->selectMany("Categorías",catalog.categories(),f.categories,()->cats.setText(selectLabel("Categorías",f.categories))));p.addView(cats);gap(p,8);
+        List<String> stateOptions=new ArrayList<>(Arrays.asList(Catalog.STATES));for(JSONObject o:catalog.list()){String s=Catalog.field(o,"Estado");if(!s.isEmpty()&&!stateOptions.contains(s))stateOptions.add(s);}
+        TextView states=button(selectLabel("Estados",f.states),false,()->{});states.setOnClickListener(v->selectMany("Estados",stateOptions,f.states,()->states.setText(selectLabel("Estados",f.states))));p.addView(states);gap(p,14);
+        EditText author=filterInput(p,"Autor / artista",f.author,"Contiene"),genre=filterInput(p,"Género",f.genre,"Contiene"),tag=filterInput(p,"Etiqueta",f.tag,"Contiene"),location=filterInput(p,"Ubicación",f.location,"Contiene");
+        label(p,"Datos de edición",19,text,true);gap(p,7);
+        EditText minYear=filterInput(p,"Año desde",f.yearFrom,"Ej. 1990"),maxYear=filterInput(p,"Año hasta",f.yearTo,"Ej. 2026");
+        LinkedHashSet<String> fields=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));for(String cat:catalog.categories()){JSONArray a=catalog.cats().optJSONArray(cat);for(int i=0;i<a.length();i++)fields.add(a.optString(i));}for(JSONObject o:catalog.list())o.optJSONObject("fields").keys().forEachRemaining(fields::add);
+        fields.removeIf(CollectorTools::hidden);List<String> custom=new ArrayList<>();custom.add("Sin campo");custom.addAll(fields);if(!f.field.isEmpty()&&!custom.contains(f.field))custom.add(f.field);
+        Spinner field=filterSpinner(p,"Otro campo (incluidos personalizados)",custom,f.field.isEmpty()?"Sin campo":f.field);
+        EditText fieldValue=filterInput(p,"Valor del campo",f.value,"Contiene");
+        label(p,"Adquisición",19,text,true);gap(p,7);
+        EditText minDate=filterInput(p,"Fecha desde",f.dateFrom,"AAAA-MM-DD"),maxDate=filterInput(p,"Fecha hasta",f.dateTo,"AAAA-MM-DD");
+        EditText currency=filterInput(p,"Moneda de adquisición",f.currency,"Ej. MXN"),minPrice=filterInput(p,"Precio mínimo",f.priceFrom,"Ej. 100.00"),maxPrice=filterInput(p,"Precio máximo",f.priceTo,"Ej. 900.00");
+        Spinner photo=filterSpinner(p,"Carátula",Arrays.asList(CatalogFilter.ALL,CatalogFilter.WITH,CatalogFilter.WITHOUT),f.photo);
+        Spinner reading=filterSpinner(p,"Lectura (libros, cómics, mangas, revistas)",Arrays.asList(CatalogFilter.ALL,"Pendiente","En progreso","Terminado"),f.reading);
+        gap(root,8);pair(root,"Limpiar filtros",()->{advanced=new CatalogFilter();query="";home();},"Aplicar filtros",()->{
+            f.author=value(author);f.genre=value(genre);f.tag=value(tag);f.location=value(location);f.yearFrom=value(minYear);f.yearTo=value(maxYear);f.field=field.getSelectedItemPosition()==0?"":field.getSelectedItem().toString();f.value=value(fieldValue);f.dateFrom=value(minDate);f.dateTo=value(maxDate);f.currency=value(currency).toUpperCase(Locale.ROOT);f.priceFrom=value(minPrice);f.priceTo=value(maxPrice);f.photo=photo.getSelectedItem().toString();f.reading=reading.getSelectedItem().toString();
+            try{f.validate();advanced=f;home();}catch(Exception e){error(e);}
+        });
+    }
+    private void summaryCard(LinearLayout r,String number,String name){
+        LinearLayout box=col();box.setPadding(d(12),d(12),d(12),d(12));box.setBackground(shape(surface,12));LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);lp.setMargins(d(3),d(3),d(3),d(3));r.addView(box,lp);label(box,number,27,green,true);label(box,name,13,muted,false);
+    }
+    private void countBars(LinearLayout p,String title,Map<?,Integer> vals,int denominator,boolean percentage,int color){
+        label(p,title,20,text,true);gap(p,8);
+        if(vals.isEmpty()){label(p,"Sin datos registrados",14,muted,false);gap(p,12);return;}
+        for(Map.Entry<?,Integer> e:vals.entrySet()){
+            LinearLayout r=row();TextView name=label(r,String.valueOf(e.getKey()),14,text,false);name.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+            label(r,String.valueOf(e.getValue())+(percentage&&denominator>0?"  ·  "+String.format(Locale.ROOT,"%.0f%%",100.0*e.getValue()/denominator):""),14,muted,true);p.addView(r);
+            ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);bar.setMax(Math.max(1,denominator));bar.setProgress(e.getValue());bar.setProgressTintList(android.content.res.ColorStateList.valueOf(color));bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(line));p.addView(bar,new LinearLayout.LayoutParams(-1,d(12)));gap(p,8);
+        }gap(p,8);
+    }
+    private void stats(){
+        screen="stats";base();List<JSONObject> items=statsFiltered?filtered():catalog.list();CatalogAnalytics a=new CatalogAnalytics(items);
+        heading("Estadísticas",statsFiltered?"Filtro actual · "+a.total+" fichas":"Catálogo completo · "+a.total+" fichas",this::home);LinearLayout p=scrolling();
+        pair(p,statsFiltered?"Ver catálogo completo":"Usar filtros actuales",()->{statsFiltered=!statsFiltered;stats();},"Exportar reporte",()->{
+            choose("Formato del reporte",Arrays.asList("HTML imprimible","CSV de indicadores","CSV de inventario"),s->{reportFiltered=statsFiltered;exportFile(s.startsWith("HTML")?REPORT_HTML:s.contains("indicadores")?REPORT_METRICS:REPORT_INVENTORY);});
+        });
+        if(statsFiltered){label(p,advanced.description(query),13,muted,false);gap(p,8);}
+        LinearLayout r=row();summaryCard(r,String.valueOf(a.total),"Registros");summaryCard(r,String.valueOf(a.owned),"Fichas propias");p.addView(r);
+        r=row();summaryCard(r,String.valueOf(a.copies),"Ejemplares propios");summaryCard(r,String.valueOf(a.wanted),"Deseados / reservados");p.addView(r);
+        r=row();summaryCard(r,String.valueOf(a.loaned),"Préstamos activos");summaryCard(r,String.valueOf(a.missingCover),"Sin carátula");p.addView(r);gap(p,12);
+        if(a.invalidCopies>0)label(p,a.invalidCopies+" fichas con cantidad inválida excluidas del conteo de ejemplares.",13,accent,false);
+        List<Map.Entry<String,Integer>> ranked=new ArrayList<>(a.categories.entrySet());ranked.sort(Map.Entry.<String,Integer>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()));Map<String,Integer> sorted=new LinkedHashMap<>();for(Map.Entry<String,Integer> e:ranked)sorted.put(e.getKey(),e.getValue());
+        countBars(p,"Composición por categoría",sorted,a.total,true,green);countBars(p,"Estados de la colección",a.states,a.total,true,accent);
+        int readers=0;for(int n:a.reading.values())readers+=n;countBars(p,"Lectura de fichas propias",a.reading,readers,true,c(dark?"#83a598":"#458588"));
+        label(p,"Adquisiciones y valor actual",20,text,true);gap(p,6);label(p,"Importes totales declarados por ficha propia; cada moneda se analiza por separado.",13,muted,false);gap(p,8);
+        Set<String> currencies=new TreeSet<>(a.costs.keySet());currencies.addAll(a.values.keySet());
+        if(currencies.isEmpty())label(p,"Añade precios o valor estimado para consultar importes.",14,muted,false);
+        for(String currency:currencies){
+            LinearLayout box=col();box.setBackground(shape(surface,12));box.setPadding(d(12),d(12),d(12),d(12));p.addView(box);label(box,currency,16,accent,true);
+            CatalogAnalytics.Amount cost=a.costs.get(currency),val=a.values.get(currency);
+            label(box,"Costo: "+(cost==null?"Sin dato":CatalogAnalytics.amount(cost.sum)+" · "+cost.count+"/"+a.owned+" fichas"),16,text,true);
+            label(box,"Valor estimado: "+(val==null?"Sin dato":CatalogAnalytics.amount(val.sum)+" · "+val.count+"/"+a.owned+" fichas"),16,green,true);gap(p,8);
+        }
+        label(p,"Adquisiciones por mes",20,text,true);label(p,a.datedAcquisitions+" con fecha válida · "+a.undatedAcquisitions+" sin fecha válida (fichas propias)",13,muted,false);gap(p,8);
+        List<java.time.YearMonth> months=new ArrayList<>(a.acquisitions.keySet());Map<java.time.YearMonth,Integer> recent=new LinkedHashMap<>();int maximum=1;
+        for(int i=Math.max(0,months.size()-12);i<months.size();i++){java.time.YearMonth m=months.get(i);int n=a.acquisitions.get(m);recent.put(m,n);maximum=Math.max(maximum,n);}
+        countBars(p,"Últimos meses con adquisiciones registradas",recent,maximum,false,c(dark?"#8ec07c":"#427b58"));
+        label(p,"Evolución de valoraciones",20,text,true);gap(p,6);
+        label(p,"Último valor conocido al cierre del mes, solo de las fichas propias actuales con historial. Hasta 24 meses. No representa el valor total real de la colección en fechas pasadas.",13,muted,false);gap(p,8);
+        if(a.history.isEmpty())label(p,"Registra valoraciones con fecha desde el detalle de las fichas.",14,muted,false);
+        for(Map.Entry<String,List<CatalogAnalytics.Point>> e:a.history.entrySet()){
+            label(p,e.getKey(),17,accent,true);List<CatalogAnalytics.Point> points=e.getValue();ValuationChart chart=new ValuationChart(this,points,muted,line,green);chart.setBackground(shape(surface,12));p.addView(chart,new LinearLayout.LayoutParams(-1,d(180)));
+            CatalogAnalytics.Point last=points.get(points.size()-1);label(p,"Último cierre: "+last.month+" · "+(last.sum==null?"Sin dato":CatalogAnalytics.amount(last.sum)+" "+e.getKey())+" · "+last.known+"/"+a.owned+" fichas",13,muted,false);gap(p,5);
+            action(p,"Ver valores mensuales",false,()->{List<String> lines=new ArrayList<>();for(CatalogAnalytics.Point point:points)lines.add(point.month+"   "+(point.sum==null?"Sin dato":CatalogAnalytics.amount(point.sum)+" "+e.getKey())+"   ("+point.known+"/"+a.owned+" fichas)");new AlertDialog.Builder(this).setTitle("Valores mensuales · "+e.getKey()).setItems(lines.toArray(new String[0]),null).setPositiveButton("Cerrar",null).show();});
+        }
+        gap(p,8);label(p,"Series y tomos",20,text,true);gap(p,8);if(a.series.isEmpty())label(p,"Añade serie, número y total en las fichas.",14,muted,false);
+        for(CollectorTools.Series s:a.series){label(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition),16,text,true);label(p,s.summary(),14,muted,false);gap(p,9);}
+    }
     @Override public void onBackPressed(){if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }
