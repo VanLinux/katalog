@@ -1,5 +1,9 @@
 # Registro de cambios
  
+## 1.0.0
+
+- Primera edición de distribución. Instaladores DEB con identidad `katalog-vanlinux` y MSI con código de actualización fijo; portables y JAR conservados. Actualizaciones estables detectadas desde Android/escritorio. El APK de distribución requiere clave privada permanente y huella fijada, verifica la continuidad de certificados, mantiene `com.vanlinux.katalog` y versionCode 10. Flujo oficial de GitHub Releases con sumas SHA-256; nunca publica debug como distribuible. La migración inicial desde APK debug con firma distinta requiere respaldo y restauración.
+
 ## 0.9.0
 
 - Red local bidireccional para Android, Linux y Windows, vinculación QR/código con claves aleatorias revocables, transporte autenticado AES-GCM, perfiles guardados, revisión causal y transferencia de fotografías faltantes. Modo seguro automático cada dos minutos en primer plano; borrados y conflictos siempre requieren revisión. Los respaldos existentes se conservan.

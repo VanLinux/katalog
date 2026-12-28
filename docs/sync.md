@@ -4,7 +4,7 @@ Desde 0.9.0 también se puede intercambiar por [red local](lan-sync.md). Este do
 
 ## Instalación y primer intercambio
 
-GitHub Actions produce un APK Android y artefactos Desktop para Linux x64 y Windows x64. Descomprime el artefacto y después el paquete interno: en Linux ejecuta `Katalog/bin/Katalog` (tar.gz preserva permisos), en Windows abre `Katalog/Katalog.exe`. Los paquetes de aplicación incorporan el runtime Java; conserva la carpeta completa. El JAR multiplataforma se ejecuta mediante `java -jar KatalogDesktop-0.9.0.jar` con Java 17 o posterior.
+GitHub Actions produce un APK Android y artefactos Desktop para Linux x64 y Windows x64. Descomprime el artefacto y después el paquete interno: en Linux ejecuta `Katalog/bin/Katalog` (tar.gz preserva permisos), en Windows abre `Katalog/Katalog.exe`. Los paquetes de aplicación incorporan el runtime Java; conserva la carpeta completa. El JAR multiplataforma se ejecuta mediante `java -jar KatalogDesktop-1.0.0.jar` con Java 17 o posterior.
 
 En escritorio se puede crear, editar, eliminar y filtrar fichas, crear categorías, añadir campos específicos, seleccionar hasta 12 fotos, elegir portada y exportar inventario CSV. Los registros, fotos e historiales importados se conservan. Esta primera interfaz no replica todavía todos los asistentes y estadísticas de Android; el CSV es un reporte, no un respaldo. La ubicación local aparece al pie: `$XDG_DATA_HOME/katalog-desktop` o `~/.local/share/katalog-desktop` en Linux; `%LOCALAPPDATA%/katalog-desktop` en Windows. Guarda metadatos atómicamente, una versión previa de metadatos y fotografías por hash. No se deben editar directamente los archivos ni abrir dos instancias del mismo catálogo.
 

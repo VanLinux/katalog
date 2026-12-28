@@ -38,9 +38,9 @@ public class SecurityUpdateTest {
     @Test public void versionComparisonAndOnlySignedReleaseAssets()throws Exception{
         assertTrue(UpdateChecker.Version.parse("v0.10.0").compareTo(UpdateChecker.Version.parse("0.9.0"))>0);assertNull(UpdateChecker.Version.parse("v0.7.0-beta"));
         JSONArray releases=new JSONArray().put(release("v0.7.0",false,true)).put(release("v0.8.0",true,true)).put(release("v0.9.0",false,false));
-        UpdateChecker.Candidate c=UpdateChecker.releases(releases);assertEquals("0.7.0",c.version.toString());assertTrue(c.signed);assertTrue(c.url.endsWith("/tag/v0.7.0"));
+        UpdateChecker.Candidate c=UpdateChecker.releases(releases);assertEquals("0.7.0",c.version.toString());assertTrue(c.signed);assertTrue(c.url.endsWith("/tag/v0.7.0"));assertTrue(UpdateChecker.apkUrl(c).endsWith("/download/v0.7.0/Katalog-0.7.0-signed.apk"));releases.put(release("v1.0.0",false,true).put("prerelease",true));assertEquals("0.7.0",UpdateChecker.releases(releases).version.toString());
     }
-    private JSONObject release(String tag,boolean draft,boolean apk)throws Exception{return new JSONObject().put("tag_name",tag).put("draft",draft).put("prerelease",true).put("assets",new JSONArray().put(new JSONObject().put("name",apk?"Katalog-"+tag.substring(1)+"-signed.apk":"source.zip").put("size",100)));}
+    private JSONObject release(String tag,boolean draft,boolean apk)throws Exception{return new JSONObject().put("tag_name",tag).put("draft",draft).put("prerelease",false).put("assets",new JSONArray().put(new JSONObject().put("name",apk?"Katalog-"+tag.substring(1)+"-signed.apk":"source.zip").put("size",100)));}
     @Test public void artifactsExcludeExpiredForkAndUnrelatedBranches()throws Exception{
         JSONArray items=new JSONArray().put(artifact("Katalog-0.7.0-debug",false,"main",1,1,42)).put(artifact("Katalog-0.9.0-debug",true,"main",1,1,43)).put(artifact("Katalog-0.10.0-debug",false,"other",1,1,44)).put(artifact("Katalog-0.11.0-debug",false,"main",1,2,45));
         UpdateChecker.Candidate c=UpdateChecker.artifacts(new JSONObject().put("artifacts",items));assertEquals("0.7.0",c.version.toString());assertFalse(c.signed);assertTrue(c.url.endsWith("/runs/42"));

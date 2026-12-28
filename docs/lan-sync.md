@@ -1,6 +1,6 @@
-# Katalog 0.9.0 · Sincronización por red local (beta)
+# Katalog 0.9.0 / 1.0.0 · Sincronización por red local
 
-Disponible en Android 8+ y las ediciones de escritorio Linux/Windows x64. El catálogo permanece local. Antes de actualizar o sincronizar, conserva un respaldo independiente .katalog. El protocolo de red requiere 0.9.0 en ambos extremos; los intercambios manuales de 0.8.0 siguen disponibles.
+Disponible en Android 8+ y las ediciones de escritorio Linux/Windows x64. El catálogo permanece local. Antes de actualizar o sincronizar, conserva un respaldo independiente .katalog. El protocolo de red requiere 0.9.0 o posterior en ambos extremos; los intercambios manuales de 0.8.0 siguen disponibles.
 
 ## Conectar
 

@@ -23,6 +23,7 @@ final class UpdateChecker {
     static final class Candidate{
         final Version version;final String url;final boolean signed;Candidate(Version v,String u,boolean s){version=v;url=u;signed=s;}
     }
+    static String apkUrl(Candidate c){return c==null||!c.signed?null:RELEASES+"/download/"+c.url.substring(c.url.lastIndexOf('/')+1)+"/Katalog-"+c.version+"-signed.apk";}
     static final class Result{
         final Version installed;final Candidate release,debug;final String warning;
         Result(Version i,Candidate r,Candidate d,String w){installed=i;release=r;debug=d;warning=w;}
@@ -37,7 +38,7 @@ final class UpdateChecker {
     }
     static Candidate releases(JSONArray all){
         Candidate best=null;
-        for(int i=0;i<all.length();i++){JSONObject o=all.optJSONObject(i);if(o==null||o.optBoolean("draft"))continue;Version v=Version.parse(o.optString("tag_name"));if(v==null)continue;
+        for(int i=0;i<all.length();i++){JSONObject o=all.optJSONObject(i);if(o==null||o.optBoolean("draft")||o.optBoolean("prerelease"))continue;Version v=Version.parse(o.optString("tag_name"));if(v==null)continue;
             JSONArray assets=o.optJSONArray("assets");boolean apk=false;for(int j=0;assets!=null&&j<assets.length();j++){JSONObject a=assets.optJSONObject(j);if(a!=null&&a.optString("name").equalsIgnoreCase("Katalog-"+v+"-signed.apk")&&a.optLong("size")>0)apk=true;}
             if(!apk)continue;
             if(best==null||v.compareTo(best.version)>0)best=new Candidate(v,RELEASES+"/tag/"+o.optString("tag_name"),true);
@@ -52,7 +53,7 @@ final class UpdateChecker {
     }
     private static String get(String url)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
-        try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/0.9.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");int status=c.getResponseCode();if(status!=200)throw new IOException("GitHub respondió HTTP "+status);
+        try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/1.0.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept","application/vnd.github+json");c.setRequestProperty("X-GitHub-Api-Version","2022-11-28");int status=c.getResponseCode();if(status!=200)throw new IOException("GitHub respondió HTTP "+status);
             try(InputStream in=c.getInputStream()){return new String(PhotoStore.bytes(in,2*1024*1024),StandardCharsets.UTF_8);}
         }finally{c.disconnect();}
     }

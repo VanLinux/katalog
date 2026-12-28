@@ -3,7 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publicar como pre-release en GitHub Releases (solo main)'
+        description: 'Adjuntar APK firmado al lanzamiento de esta misma versión (o crear pre-release si no existe)'
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      allow_missing:
+        description: 'Permitir lanzamiento de escritorio si todavía no existe ninguna clave Android'
         type: boolean
         default: false
 permissions:
@@ -12,54 +18,71 @@ jobs:
   signed:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.build.outputs.version }}
+      version: ${{ steps.config.outputs.version }}
+      available: ${{ steps.config.outputs.available }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: 'platform-tools'
-      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Build and verify signed APK
-        id: build
+      - name: Verify signing configuration without exposing secrets
+        id: config
         env:
           KATALOG_KEYSTORE_BASE64: ${{ secrets.KATALOG_KEYSTORE_BASE64 }}
           KATALOG_STORE_PASSWORD: ${{ secrets.KATALOG_STORE_PASSWORD }}
           KATALOG_KEY_ALIAS: ${{ secrets.KATALOG_KEY_ALIAS }}
           KATALOG_KEY_PASSWORD: ${{ secrets.KATALOG_KEY_PASSWORD }}
+          KATALOG_SIGNER_SHA256: ${{ secrets.KATALOG_SIGNER_SHA256 }}
+          ALLOW_MISSING: ${{ inputs.allow_missing }}
         shell: bash
         run: |
           set -euo pipefail
-          for key in KATALOG_KEYSTORE_BASE64 KATALOG_STORE_PASSWORD KATALOG_KEY_ALIAS KATALOG_KEY_PASSWORD; do
-            if [[ -z "${!key}" ]]; then echo "Falta el secreto $key"; exit 1; fi
-          done
-          umask 077
-          export KATALOG_KEYSTORE_FILE="$RUNNER_TEMP/katalog-release.p12"
-          trap 'rm -f "$KATALOG_KEYSTORE_FILE"' EXIT
-          printf '%s' "$KATALOG_KEYSTORE_BASE64" | base64 --decode > "$KATALOG_KEYSTORE_FILE"
-          unset KATALOG_KEYSTORE_BASE64
           version=$(sed -nE "s/^[[:space:]]*versionName '([0-9]+\.[0-9]+\.[0-9]+)'[[:space:]]*$/\1/p" app/build.gradle)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          bash tests/run.sh
-          gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
-          mkdir -p dist
-          apk="Katalog-$version-signed.apk"
-          cp app/build/outputs/apk/release/app-release.apk "dist/$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "dist/$apk" | tee dist/signer.txt
-          (cd dist && sha256sum "$apk" > SHA256SUMS.txt)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+          count=0
+          for key in KATALOG_KEYSTORE_BASE64 KATALOG_STORE_PASSWORD KATALOG_KEY_ALIAS KATALOG_KEY_PASSWORD KATALOG_SIGNER_SHA256; do
+            if [[ -n "${!key:-}" ]]; then count=$((count+1)); fi
+          done
+          if [[ "$count" == 5 ]]; then echo "available=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$count" == 0 && "$ALLOW_MISSING" == true ]]; then
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Android firmado pendiente: ejecuta scripts/setup-signing.sh desde el equipo del propietario."
+          else
+            echo "::error::Configuración de firma incompleta. No se generará APK de distribución con una clave temporal."
+            exit 1
+          fi
+      - uses: actions/setup-java@v4
+        if: steps.config.outputs.available == 'true'
         with:
-          name: Katalog-${{ steps.build.outputs.version }}-signed
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        if: steps.config.outputs.available == 'true'
+        with:
+          gradle-version: '8.9'
+      - uses: android-actions/setup-android@v3
+        if: steps.config.outputs.available == 'true'
+        with:
+          packages: 'platform-tools'
+      - if: steps.config.outputs.available == 'true'
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Build and verify permanent signed APK
+        if: steps.config.outputs.available == 'true'
+        env:
+          KATALOG_KEYSTORE_BASE64: ${{ secrets.KATALOG_KEYSTORE_BASE64 }}
+          KATALOG_STORE_PASSWORD: ${{ secrets.KATALOG_STORE_PASSWORD }}
+          KATALOG_KEY_ALIAS: ${{ secrets.KATALOG_KEY_ALIAS }}
+          KATALOG_KEY_PASSWORD: ${{ secrets.KATALOG_KEY_PASSWORD }}
+          KATALOG_SIGNER_SHA256: ${{ secrets.KATALOG_SIGNER_SHA256 }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: bash scripts/sign-android.sh
+      - uses: actions/upload-artifact@v4
+        if: steps.config.outputs.available == 'true'
+        with:
+          name: Katalog-${{ steps.config.outputs.version }}-signed
           path: dist/
+          if-no-files-found: error
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && needs.signed.outputs.available == 'true'
     needs: signed
     runs-on: ubuntu-latest
     permissions:
@@ -69,7 +92,7 @@ jobs:
         with:
           name: Katalog-${{ needs.signed.outputs.version }}-signed
           path: dist
-      - name: Publish prerelease without replacing existing versions
+      - name: Publish verified APK for matching source commit
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.signed.outputs.version }}
@@ -77,13 +100,22 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum -c SHA256SUMS.txt
-          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "El lanzamiento ya existe; no se reemplazará."
-            exit 1
+          sha256sum -c SHA256SUMS-Android.txt
+          tag="v$VERSION"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.object.sha')
+            [[ "$actual" == "$GITHUB_SHA" ]] || { echo "La etiqueta no corresponde al commit compilado. Ejecuta el workflow desde $tag."; exit 1; }
+            assets=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+            for file in "Katalog-$VERSION-signed.apk" signer.txt SHA256SUMS-Android.txt; do
+              if grep -Fxq "$file" <<< "$assets"; then echo "El archivo $file ya existe; no se sobrescribirá."; exit 1; fi
+            done
+            gh release upload "$tag" --repo "$GITHUB_REPOSITORY" "Katalog-$VERSION-signed.apk" SHA256SUMS-Android.txt signer.txt
+            body=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+            if grep -Fq 'ANDROID PENDIENTE DE FIRMA PERMANENTE' <<< "$body"; then
+              printf '%s\n' "$body" | sed 's/^ANDROID PENDIENTE DE FIRMA PERMANENTE.*$/ANDROID: APK firmado disponible. Para actualizar se requiere la misma firma del APK instalado./' > "$RUNNER_TEMP/notes.md"
+              gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/notes.md"
+            fi
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "La etiqueta existe; no se reutilizará sin revisión."; exit 1; fi
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Katalog $VERSION - Android" --prerelease --notes "APK firmado de distribución; lanzamiento preliminar solo Android." "Katalog-$VERSION-signed.apk" SHA256SUMS-Android.txt signer.txt
           fi
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1; then
-            echo "La etiqueta ya existe; no se reutilizará sin revisión."
-            exit 1
-          fi
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Katalog $VERSION" --prerelease --notes "Compilación de desarrollo firmada. Exporta un respaldo antes de instalar. Consulta CHANGELOG.md." "Katalog-$VERSION-signed.apk" SHA256SUMS.txt signer.txt

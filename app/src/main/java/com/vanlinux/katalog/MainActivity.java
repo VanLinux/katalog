@@ -444,16 +444,26 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
     }
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
-    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.9.0";}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.0";}}
+    private String installedSigner(){
+        try{
+            android.content.pm.PackageManager pm=getPackageManager();android.content.pm.Signature[] signatures;
+            if(Build.VERSION.SDK_INT>=28){android.content.pm.PackageInfo info=pm.getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);if(info.signingInfo==null)return "No disponible";signatures=info.signingInfo.getApkContentsSigners();}
+            else signatures=pm.getPackageInfo(getPackageName(),android.content.pm.PackageManager.GET_SIGNATURES).signatures;
+            if(signatures==null||signatures.length!=1)return "No disponible";
+            return SyncEngine.sha(signatures[0].toByteArray());
+        }catch(Exception e){return "No disponible";}
+    }
     private void updateCheck(){
         task("Consultando GitHub…",()->UpdateChecker.check(version()),r->{
             screen="updates";base();heading("Actualizaciones","Versión instalada: "+r.installed,this::manage);LinearLayout p=scrolling();boolean newer=false;
-            if(r.release!=null){boolean update=r.release.version.compareTo(r.installed)>0;newer|=update;label(p,"Distribución firmada: "+r.release.version,19,update?green:text,true);label(p,update?"Hay una versión publicada más reciente.":"No es más reciente que tu versión instalada.",14,muted,false);action(p,"Abrir lanzamiento",true,()->openWeb(r.release.url));}
+            label(p,"Huella SHA-256 de la firma instalada",14,muted,true);TextView signer=label(p,installedSigner(),13,text,false);signer.setTextIsSelectable(true);gap(p,10);
+            if(r.release!=null){boolean update=r.release.version.compareTo(r.installed)>0;newer|=update;label(p,"Distribución firmada: "+r.release.version,19,update?green:text,true);label(p,update?"Hay una versión publicada más reciente.":"No es más reciente que tu versión instalada.",14,muted,false);if(update)action(p,"Descargar APK firmado",true,()->openWeb(UpdateChecker.apkUrl(r.release)));action(p,"Abrir lanzamiento",false,()->openWeb(r.release.url));}
             else{label(p,"Sin lanzamiento firmado detectado",17,text,true);action(p,"Ver Releases",false,()->openWeb(UpdateChecker.RELEASES));}
             if(r.debug!=null){boolean update=r.debug.version.compareTo(r.installed)>0;newer|=update;gap(p,10);label(p,"Compilación de prueba: "+r.debug.version,19,update?accent:text,true);label(p,"APK de depuración. Puede tener una firma diferente y los artefactos caducan.",14,muted,false);action(p,"Abrir compilación",false,()->openWeb(r.debug.url));}
             else action(p,"Ver GitHub Actions",false,()->openWeb(UpdateChecker.ACTIONS));
             if(!newer&&r.warning.isEmpty()&&(r.release!=null||r.debug!=null))label(p,"No se detectó una versión más reciente.",15,green,true);else if(!r.warning.isEmpty())label(p,r.warning,14,accent,false);
-            gap(p,10);label(p,"La consulta no instala nada. Antes de actualizar, exporta un respaldo completo. Android comprobará la firma del APK.",14,muted,false);
+            gap(p,10);label(p,"Cierra la app y abre el APK descargado. Android solo permitirá actualizar con la misma firma y una versión compatible. No desinstales por un error de firma: conserva el respaldo. Las compilaciones debug no son actualizaciones de distribución.",14,muted,false);
             action(p,"Volver a comprobar",false,this::updateCheck);
         });
     }
@@ -474,7 +484,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.9.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 1.0.0",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();

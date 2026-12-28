@@ -1,0 +1,62 @@
+name: Official Katalog release
+on:
+  # The first 1.0.0 publication is explicitly initiated by adding this
+  # workflow. Future versions are published with workflow_dispatch.
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: katalog-official-release
+  cancel-in-progress: false
+jobs:
+  desktop:
+    uses: ./.github/workflows/desktop.yml
+  android_validation:
+    uses: ./.github/workflows/android.yml
+  signed:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/signed-release.yml
+    with:
+      allow_missing: true
+    secrets: inherit
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [desktop, signed, android_validation]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Katalog-*
+          merge-multiple: true
+          path: dist
+      - name: Create official release with verified installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE "s/^[[:space:]]*versionName '([0-9]+\.[0-9]+\.[0-9]+)'[[:space:]]*$/\1/p" app/build.gradle)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "La versión ya existe; no se sobrescribe."; exit 1; fi
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then echo "La etiqueta ya existe; no se reutiliza."; exit 1; fi
+          cd dist
+          files=("Katalog-$version-Linux-amd64.deb" "Katalog-$version-Linux-x64.tar.gz" "Katalog-$version-Windows-x64.msi" "Katalog-$version-Windows-x64.zip" "KatalogDesktop-$version.jar")
+          for f in "${files[@]}"; do [[ -s "$f" ]]; done
+          android='ANDROID PENDIENTE DE FIRMA PERMANENTE: no se publica un APK de prueba como estable. Sigue docs/signing.md para añadir el APK firmado sin reemplazar la etiqueta.'
+          if [[ -s "Katalog-$version-signed.apk" ]]; then
+            sha256sum -c SHA256SUMS-Android.txt
+            files+=("Katalog-$version-signed.apk" signer.txt SHA256SUMS-Android.txt)
+            android='ANDROID: APK firmado disponible. Para actualizar se requiere la misma firma del APK instalado.'
+          fi
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          printf '# Katalog %s\n\nPaquetes oficiales: Linux Debian/Ubuntu (.deb, identidad katalog-vanlinux), Windows (.msi, identidad de actualización permanente), portables x64 y JAR Java 17.\n\n%s\n\nRespalda tu catálogo antes de actualizar. Las instalaciones de escritorio conservan el directorio de datos local. Consulta README.md, CHANGELOG.md y docs/install.md. Las pruebas automatizadas se ejecutaron en CI; las pruebas físicas y la auditoría independiente siguen pendientes.\n' "$version" "$android" > notes.md
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Katalog $version" --notes-file notes.md "${files[@]}" SHA256SUMS.txt

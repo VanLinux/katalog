@@ -2,9 +2,10 @@
 
 Catálogo personal universal para Android, Linux y Windows, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.9.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 1.0.0 — primera edición de distribución.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Instaladores actualizables DEB (Ubuntu/Debian x64) y MSI (Windows x64), identidad fija, datos fuera del directorio de instalación y comprobación de nuevas versiones estables. Android conserva applicationId y versionCode creciente; la distribución exige una clave permanente (ver [firma](docs/signing.md)). Descargas en [GitHub Releases](https://github.com/VanLinux/katalog/releases).
 - Sincronización por red local cifrada y autenticada entre Android y escritorio (ambos pueden ser anfitrión). Vinculación por QR/código privado, perfiles revocables, intercambio bidireccional, transferencia solo de fotos faltantes, revisión de borrados y conflictos, modo automático seguro cada dos minutos con el panel abierto. Consulta [red local](docs/lan-sync.md).
 - Primera aplicación de escritorio Java Swing (Linux y Windows x64), catálogo local, edición de datos y carátulas, búsqueda y filtros, exportación de inventario CSV y paquetes .katalog.
 - Sincronización manual bidireccional por archivo .katalog con revisiones por dispositivo y ficha, resolución explícita de conflictos, conservación de ambos ejemplares y marcadores de borrado. No requiere registro, red local ni nube. Los respaldos anteriores siguen siendo importables.
@@ -31,6 +32,10 @@ Catálogo personal universal para Android, Linux y Windows, con una interfaz Gru
 - Respaldo completo .katalog y ZIP con fotos independientes, sin base64; verificación SHA-256 y restauración transaccional. CSV con fotos o solo datos.
 - Workflow opcional de firma permanente; ver [firma](docs/signing.md).
 - Tema claro y oscuro, y enlace a Releases.
+
+## Instalar y actualizar
+
+Consulta [instalación y actualización sin pérdida de datos](docs/install.md). El APK debug de 0.9.0 no se puede convertir en un APK distribuido con otra firma: se requiere una migración de respaldo inicial si no se conserva la clave anterior. Las versiones firmadas de distribución conservan la misma identidad.
 
 ## Compilar y probar
 
@@ -68,6 +73,6 @@ Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; i
 | 0.7.x | Protección opcional con PIN/biometría, comprobación de nuevas versiones, firma de distribución. |
 | 0.8.x | Aplicación de escritorio Ubuntu/Windows y sincronización opcional, sin cuentas obligatorias; conflictos y borrados gestionados. |
 | 0.9.x | Beta: sincronización local cifrada, perfiles vinculados, revisión de conflictos y borrados, pruebas multiplataforma y accesibilidad. |
-| 1.0.0 | Estable tras pruebas de instalación, actualización, importación/exportación y recuperación sin pérdida de datos. |
+| 1.0.0 | Primera distribución: paquetes actualizables, verificación de firma permanente, pruebas de actualización de paquetes y conservación de datos; quedan pruebas físicas y auditoría externa. |
 
 La licencia se conserva en `LICENSE`.

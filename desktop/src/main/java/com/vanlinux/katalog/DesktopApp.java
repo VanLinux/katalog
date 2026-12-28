@@ -40,7 +40,7 @@ public final class DesktopApp extends JFrame {
         UIManager.put("TextField.caretForeground",INK);UIManager.put("TextArea.caretForeground",INK);UIManager.put("Table.selectionBackground",new Color(0x665c54));UIManager.put("Table.selectionForeground",INK);UIManager.put("List.selectionBackground",LINE);UIManager.put("List.selectionForeground",INK);UIManager.put("Table.gridColor",LINE);UIManager.put("Button.focus",YELLOW);
     }
     private DesktopApp(DesktopStore store)throws Exception{
-        super("Katalog 0.9.0");this.store=store;setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);setMinimumSize(new Dimension(850,570));setSize(1180,760);setLocationRelativeTo(null);
+        super("Katalog "+DesktopUpdates.VERSION);this.store=store;setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);setMinimumSize(new Dimension(850,570));setSize(1180,760);setLocationRelativeTo(null);
         addWindowListener(new WindowAdapter(){public void windowClosing(WindowEvent e){try{store.close();}catch(Exception ignored){}dispose();}});
         JPanel root=new JPanel(new BorderLayout(14,14));root.setBorder(new EmptyBorder(18,20,16,20));setContentPane(root);
         JPanel header=new JPanel(new BorderLayout(15,6));JLabel brand=new JLabel("katalog");brand.setForeground(GREEN);brand.setFont(brand.getFont().deriveFont(Font.BOLD,31f));header.add(brand,BorderLayout.WEST);
@@ -57,7 +57,7 @@ public final class DesktopApp extends JFrame {
         detail.setEditable(false);detail.setLineWrap(true);detail.setWrapStyleWord(true);detail.setBackground(BG);detail.setBorder(new EmptyBorder(6,4,6,4));JScrollPane ds=new JScrollPane(detail);ds.setBorder(new LineBorder(LINE));body.add(ds);right.add(body);
         JPanel edit=new JPanel(new GridLayout(1,2,7,0));edit.add(button("Editar ficha",this::editSelected,true));edit.add(button("Eliminar",this::deleteSelected,false));right.add(edit,BorderLayout.SOUTH);
         JSplitPane split=new JSplitPane(JSplitPane.HORIZONTAL_SPLIT,left,right);split.setResizeWeight(0.67);split.setBorder(null);split.setDividerSize(9);root.add(split);
-        JLabel footer=new JLabel("Almacenamiento local · "+store.dir);footer.setForeground(MUTED);root.add(footer,BorderLayout.SOUTH);refreshCategories();refreshList();
+        JLabel footer=new JLabel("Almacenamiento local · "+store.dir);footer.setForeground(MUTED);JPanel foot=new JPanel(new BorderLayout(8,0));foot.add(footer,BorderLayout.CENTER);foot.add(button("Buscar actualizaciones",this::updates,false),BorderLayout.EAST);root.add(foot,BorderLayout.SOUTH);refreshCategories();refreshList();
     }
     private JButton button(String text,Runnable r,boolean primary){JButton b=new JButton(text);b.setMargin(new Insets(8,12,8,12));if(primary){b.setBackground(GREEN);b.setForeground(BG);b.setFont(b.getFont().deriveFont(Font.BOLD));}b.addActionListener(e->r.run());return b;}
     private void error(Exception e){JOptionPane.showMessageDialog(this,e.getMessage()==null?e.toString():e.getMessage(),"No se pudo completar",JOptionPane.ERROR_MESSAGE);}
@@ -103,6 +103,14 @@ public final class DesktopApp extends JFrame {
         SwingWorker<T,Void> worker=new SwingWorker<>(){protected T doInBackground()throws Exception{return operation.call();}protected void done(){dlg.dispose();try{finished.accept(get());}catch(Exception e){Throwable cause=e.getCause();error(cause instanceof Exception?(Exception)cause:e);}}};worker.execute();dlg.setVisible(true);
     }
     private Path chooseFile(boolean save,String name,String... extensions){JFileChooser f=new JFileChooser();f.setFileFilter(new FileNameExtensionFilter("Archivos Katalog",extensions));if(save)f.setSelectedFile(new File(name));int option=save?f.showSaveDialog(this):f.showOpenDialog(this);if(option!=JFileChooser.APPROVE_OPTION)return null;Path p=f.getSelectedFile().toPath();if(save&&!p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith("."+extensions[0]))p=p.resolveSibling(p.getFileName()+"."+extensions[0]);if(save&&Files.exists(p)&&JOptionPane.showConfirmDialog(this,"¿Reemplazar "+p.getFileName()+"?","Confirmar",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return null;return p;}
+    private void openUrl(String url){try{if(!Desktop.isDesktopSupported()||!Desktop.getDesktop().isSupported(Desktop.Action.BROWSE))throw new IOException("Abre esta dirección en el navegador: "+url);Desktop.getDesktop().browse(java.net.URI.create(url));}catch(Exception e){error(e);}}
+    private void updates(){work("Consultando versiones estables…",DesktopUpdates::check,candidate->{
+        if(candidate==null){message("No se encontró un instalador estable para este sistema. Consulta Releases.");return;}
+        if(candidate.version.compareTo(DesktopUpdates.Version.parse(DesktopUpdates.VERSION))<=0){message("Katalog "+DesktopUpdates.VERSION+" está actualizado.");return;}
+        String[] options={"Descargar actualización","Ver lanzamiento","Cancelar"};
+        int answer=JOptionPane.showOptionDialog(this,"Katalog "+candidate.version+" está disponible.\nCierra Katalog antes de instalar el paquete nuevo. Los datos se conservan en el mismo directorio local.\nRecomendamos exportar un respaldo antes de actualizar.","Actualización disponible",JOptionPane.DEFAULT_OPTION,JOptionPane.INFORMATION_MESSAGE,null,options,options[0]);
+        if(answer==0)openUrl(candidate.download);else if(answer==1)openUrl(candidate.release);
+    });}
     private void lan(){try{new DesktopLanDialog(this,store,()->{refreshCategories();refreshList();}).setVisible(true);}catch(Exception e){error(e);}}
     private void export(){Path path=chooseFile(true,"katalog-"+java.time.LocalDate.now()+".katalog","katalog");if(path!=null)work("Exportando catálogo…",()->{store.exportFile(path);return path;},p->message("Archivo guardado: "+p));}
     private static final class Incoming{Path file;PortableArchive.Manifest manifest;SyncEngine.Plan plan;}

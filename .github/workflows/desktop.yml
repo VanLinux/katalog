@@ -4,6 +4,7 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:
@@ -26,23 +27,109 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          v=$(sed -nE "s/^version = '([0-9]+\.[0-9]+\.[0-9]+)'$/\1/p" desktop/build.gradle)
+          a=$(sed -nE "s/^[[:space:]]*versionName '([0-9]+\.[0-9]+\.[0-9]+)'[[:space:]]*$/\1/p" app/build.gradle)
+          [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$v" == "$a" ]]
+          echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: Compile and test desktop
         run: gradle -p desktop --no-daemon clean test jar
       - name: Create portable application image
-        run: jpackage --type app-image --name Katalog --app-version 0.9.0 --input desktop/build/libs --main-jar KatalogDesktop-0.9.0.jar --main-class com.vanlinux.katalog.DesktopApp --dest desktop/package
+        run: jpackage --type app-image --name Katalog --vendor VanLinux --app-version ${{ steps.version.outputs.version }} --input desktop/build/libs --main-jar KatalogDesktop-${{ steps.version.outputs.version }}.jar --main-class com.vanlinux.katalog.DesktopApp --dest desktop/package
       - name: Pack Linux preserving permissions
         if: runner.os == 'Linux'
-        run: tar -czf Katalog-0.9.0-Linux-x64.tar.gz -C desktop/package Katalog
+        run: tar -czf Katalog-${{ steps.version.outputs.version }}-Linux-x64.tar.gz -C desktop/package Katalog
+      - name: Build Debian package with permanent package name
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y fakeroot
+          jpackage --type deb --name Katalog --vendor VanLinux --app-version "$VERSION" --app-image desktop/package/Katalog --dest desktop/installers --linux-package-name katalog-vanlinux --linux-app-release 1 --linux-app-category utils --linux-shortcut
+          mapfile -t packages < <(find desktop/installers -maxdepth 1 -name '*.deb')
+          [[ "${#packages[@]}" == 1 ]]
+          mv "${packages[0]}" "Katalog-$VERSION-Linux-amd64.deb"
+          dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package Version Architecture
+          [[ "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Package)" == katalog-vanlinux ]]
+          [[ "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Architecture)" == amd64 ]]
+          dpkg --compare-versions "$VERSION-1" eq "$(dpkg-deb -f "Katalog-$VERSION-Linux-amd64.deb" Version)"
+      - name: Test Debian upgrade with existing package and user files
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # There was no .deb before 1.0; use a lower-version fixture with the
+          # same Debian identity to exercise dpkg's upgrade path (not removal).
+          fixture="$RUNNER_TEMP/katalog-old-fixture"
+          mkdir -p "$fixture/DEBIAN" "$fixture/opt/katalog-vanlinux"
+          printf 'Package: katalog-vanlinux\nVersion: 0.0.1\nArchitecture: amd64\nMaintainer: CI <ci@example.invalid>\nDescription: Katalog upgrade test fixture\n' > "$fixture/DEBIAN/control"
+          echo fixture > "$fixture/opt/katalog-vanlinux/old-fixture"
+          dpkg-deb --build "$fixture" "$RUNNER_TEMP/katalog-old.deb"
+          export XDG_DATA_HOME="$RUNNER_TEMP/katalog-user-test"
+          mkdir -p "$XDG_DATA_HOME/katalog-desktop"
+          printf 'catalogue sentinel' > "$XDG_DATA_HOME/katalog-desktop/catalog.json"
+          sudo dpkg -i "$RUNNER_TEMP/katalog-old.deb"
+          sudo apt-get install -y "./Katalog-$VERSION-Linux-amd64.deb"
+          [[ "$(dpkg-query -W -f='${Version}' katalog-vanlinux)" == "$VERSION-1" ]]
+          [[ "$(cat "$XDG_DATA_HOME/katalog-desktop/catalog.json")" == 'catalogue sentinel' ]]
+          dpkg -L katalog-vanlinux | grep -E '/bin/Katalog$'
       - name: Pack Windows
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path desktop/package/Katalog -DestinationPath Katalog-0.9.0-Windows-x64.zip
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Katalog-0.9.0-${{ matrix.label }}
-          path: Katalog-0.9.0-${{ matrix.label }}.*
+        run: Compress-Archive -Path desktop/package/Katalog -DestinationPath Katalog-${{ steps.version.outputs.version }}-Windows-x64.zip
+      - name: Build MSI with fixed upgrade identity
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            if ($env:WIX) { $env:Path += ";$env:WIX\bin" }
+          }
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}" -Directory -Filter "WiX Toolset v3*" | Sort-Object Name -Descending | Select-Object -First 1
+            if ($wix) { $env:Path += ";$($wix.FullName)\bin" }
+          }
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --version=3.14.1 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "No se pudo instalar WiX 3" }
+            $wix = Get-ChildItem "${env:ProgramFiles(x86)}" -Directory -Filter "WiX Toolset v3*" | Sort-Object Name -Descending | Select-Object -First 1
+            if ($wix) { $env:Path += ";$($wix.FullName)\bin" }
+          }
+          jpackage --type msi --name Katalog --vendor VanLinux --app-version "$env:VERSION" --app-image desktop/package/Katalog --dest desktop/installers --win-upgrade-uuid "7b4ec6ca-d26c-47ee-b718-6236a1a50d09" --win-per-user-install --win-menu --win-shortcut
+          if ($LASTEXITCODE -ne 0) { throw "Falló jpackage MSI" }
+          $msi = @(Get-ChildItem desktop/installers -Filter "*.msi")
+          if ($msi.Count -ne 1) { throw "No se encontró un MSI único" }
+          Move-Item $msi[0].FullName "Katalog-$env:VERSION-Windows-x64.msi"
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Linux'
         with:
-          name: Katalog-0.9.0-Desktop-JAR
-          path: desktop/build/libs/KatalogDesktop-0.9.0.jar
+          name: Katalog-${{ steps.version.outputs.version }}-Linux-x64
+          path: |
+            Katalog-${{ steps.version.outputs.version }}-Linux-x64.tar.gz
+            Katalog-${{ steps.version.outputs.version }}-Linux-amd64.deb
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: Katalog-${{ steps.version.outputs.version }}-Windows-x64
+          path: |
+            Katalog-${{ steps.version.outputs.version }}-Windows-x64.zip
+            Katalog-${{ steps.version.outputs.version }}-Windows-x64.msi
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Katalog-${{ steps.version.outputs.version }}-Desktop-JAR
+          path: desktop/build/libs/KatalogDesktop-${{ steps.version.outputs.version }}.jar
+          if-no-files-found: error

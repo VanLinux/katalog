@@ -1,39 +1,40 @@
-# Firma permanente de Katalog
+# Firma permanente de Katalog (1.0.0 y posteriores)
 
-El workflow manual **Signed Android APK** permite compilar un APK release firmado con una clave propia y reutilizable. No se ha generado ni configurado ninguna clave en el repositorio. No publiques archivos de firma ni contraseñas.
+La clave de distribución debe pertenecer al dueño del proyecto, permanecer fuera del repositorio y reutilizarse siempre. No se publica un APK debug como versión de distribución. El workflow verifica con el certificado esperado y con la huella de versiones previamente publicadas; además comprueba applicationId y versionCode.
 
-## 1. Generar una clave en tu equipo
+## 1. Configuración una sola vez desde tu Ubuntu
 
-En Ubuntu, con JDK instalado:
+Instala JDK y GitHub CLI, inicia sesión con `gh auth login` y, si todavía no tienes una copia local del repositorio:
 
 ```bash
-umask 077
-mkdir -p "$HOME/.local/share/katalog-signing"
-keytool -genkeypair -v -keystore "$HOME/.local/share/katalog-signing/katalog-release.p12" \
-  -storetype PKCS12 -alias katalog -keyalg RSA -keysize 3072 -validity 10000
+git clone https://github.com/VanLinux/katalog.git
+cd katalog
+bash scripts/setup-signing.sh
 ```
 
-El comando solicita una contraseña y datos del certificado. Guarda el archivo y su contraseña en un lugar seguro, con respaldo. La firma PKCS12 suele utilizar la misma contraseña para almacén y clave.
+Si ya tienes el repositorio, actualízalo con `git pull` antes de ejecutar el script. El script usa (o genera únicamente si no existe) `~/.local/share/katalog-signing/katalog-release.p12`, solicita la contraseña de forma oculta, muestra la huella pública y solicita confirmación antes de configurar secretos. Si ya tienes una clave de distribución, no generes otra: conserva y reutiliza exactamente la clave original. Guarda una copia cifrada de la clave y contraseña en un lugar seguro; no pegues la clave en el chat ni la subas como archivo público.
 
-## 2. Configurar secretos en GitHub (por el propietario)
+El script configura los cinco secretos del repositorio:
+- `KATALOG_KEYSTORE_BASE64`
+- `KATALOG_STORE_PASSWORD`
+- `KATALOG_KEY_ALIAS`
+- `KATALOG_KEY_PASSWORD`
+- `KATALOG_SIGNER_SHA256`
 
-En Settings → Secrets and variables → Actions, crear:
+También es posible introducirlos directamente en Settings → Secrets and variables → Actions. La huella es el SHA-256 del certificado DER. El script nunca incluye las contraseñas en argumentos de procesos ni material de firma en commits.
 
-- `KATALOG_KEYSTORE_BASE64`: contenido base64 del PKCS12 (obtener con `base64 -w0 ~/.local/share/katalog-signing/katalog-release.p12` y copiarlo directamente al secreto; no pegar en chats ni commits).
-- `KATALOG_STORE_PASSWORD`: contraseña del almacén.
-- `KATALOG_KEY_ALIAS`: katalog.
-- `KATALOG_KEY_PASSWORD`: contraseña de la clave.
+## 2. Publicar el APK de la versión 1.0.0
 
-Ejecuta manualmente Actions → Signed Android APK → Run workflow. El workflow verifica la firma y adjunta el APK en Artifacts. La clave no se guarda como artefacto ni en el repositorio.
+Tras configurar los secretos, ejecuta:
 
-También se puede compilar localmente asignando las cuatro variables `KATALOG_KEYSTORE_FILE`, `KATALOG_STORE_PASSWORD`, `KATALOG_KEY_ALIAS`, `KATALOG_KEY_PASSWORD` de forma segura y ejecutando `gradle :app:assembleRelease`.
+```bash
+gh workflow run signed-release.yml --repo VanLinux/katalog --ref v1.0.0 -f publish=true
+```
 
-## 3. Instalar
+El workflow compila y prueba el código de la etiqueta, verifica la firma, la identidad `com.vanlinux.katalog`, el versionCode y la versión; publica el APK como archivo adjunto al Release de ese mismo commit, sin sobrescribir activos. Si no existe lanzamiento, crea solo un pre-release Android. Incluye `signer.txt` y `SHA256SUMS-Android.txt`. Puede consultarse desde la pestaña Actions.
 
-Los APK de depuración previos pueden tener una firma distinta. Exporta primero un respaldo .katalog (o JSON en versiones anteriores) y comprueba que está disponible fuera del almacenamiento privado de la app. Si Android rechaza instalar sobre la versión previa, desinstalará sus datos al quitarla: conserva el respaldo, instala la nueva versión firmada y luego importa el archivo. En adelante, usa siempre la misma clave y alias y un versionCode creciente.
+En nuevas versiones, prepara primero el nuevo código y aumenta versionCode; ejecuta el workflow **Official Katalog release** desde main. Si los cinco secretos ya están configurados, publica juntos instaladores de escritorio y APK firmado. Una configuración parcial se rechaza. Si todavía no existe ninguna clave, publica el escritorio con nota de Android pendiente, no un APK de firma temporal.
 
-## Mejoras desde 0.7.0
+## 3. Actualizar de forma segura
 
-El workflow ahora ejecuta las pruebas y lint antes de generar el APK firmado. El artefacto incluye `Katalog-VERSIÓN-signed.apk`, `SHA256SUMS.txt` y `signer.txt` con la huella pública del certificado. El usuario puede comprobar que conserva la misma huella de certificado en cada versión. La clave y las contraseñas nunca se incluyen en el artefacto.
-
-Al ejecutar manualmente **Signed Android APK**, la opción **publish** es falsa por defecto. Si el propietario selecciona true desde main y el repositorio autoriza escritura de Releases al workflow, se publicará un pre-release verificado con dichos tres archivos. El proceso se detiene si ya existe el lanzamiento o la etiqueta de esa versión; no sobrescribe versiones anteriores ni cambia la clave de firma. La aplicación podrá localizarlo mediante Buscar actualizaciones. Verifica el APK y su huella antes de distribuirlo. No se ha creado una clave permanente ni configurado los secretos por ti.
+La misma clave de firma + applicationId + versionCode creciente permite instalar futuras actualizaciones sobre la versión existente. La primera transición desde un APK debug con otra clave no puede actualizarse directamente: consulta [instalación y migración](install.md). No es posible extraer la clave privada del APK previo. Conserva un respaldo externo antes de actualizar. Si Android rechaza una firma futura, no desinstales: comprueba `signer.txt` y las credenciales de CI.
