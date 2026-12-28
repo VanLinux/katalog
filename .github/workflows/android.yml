@@ -23,11 +23,11 @@ jobs:
           packages: 'platform-tools'
       - name: Install Android SDK
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - name: Test CSV
+      - name: Test CSV and ISBN
         run: bash tests/run.sh
       - name: Build and lint
-        run: gradle --no-daemon :app:assembleDebug :app:lintDebug
+        run: gradle --no-daemon :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
-          name: Katalog-0.1.0-debug
+          name: Katalog-0.2.0-debug
           path: app/build/outputs/apk/debug/app-debug.apk

@@ -1,5 +1,16 @@
 # Registro de cambios
 
+## 0.2.0 (desarrollo)
+- Base SQLite y migración transaccional del catálogo 0.1.0, conservando el original.
+- Fotografías separadas del catálogo, identificadas por contenido, miniaturas de disco, vista ampliada, selección de portada y limpieza de fotos sin uso.
+- Captura con fichero de salida de cámara y selección de imágenes de hasta 3200 px de lado largo (JPEG de alta calidad).
+- Escaneo EAN-13, EAN-8, UPC-A, UPC-E, Code 128 y Code 39 con ZXing.
+- Validación y normalización ISBN-10/13, aviso de duplicados equivalentes y búsqueda manual o tras escanear.
+- Consulta voluntaria a Open Library con revisión de resultados y carátula opcional.
+- Exportación CSV/JSON por registro; se conserva el esquema portable anterior. Importación hasta 64 MiB provisionalmente.
+- Paginación del catálogo para reducir consumo de memoria; procesamiento de imágenes, consultas y respaldos en segundo plano.
+- Pruebas ISBN y prueba de migración/recuperación en Robolectric.
+
 ## 0.1.0 (desarrollo)
 - Núcleo Android nativo Java, tema Gruvbox claro/oscuro y vistas adaptables.
 - Catálogo local con categorías, atributos especializados y personalizados.

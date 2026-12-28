@@ -12,6 +12,11 @@ import android.text.*;
 import android.view.*;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
+import androidx.core.content.FileProvider;
+import com.google.zxing.integration.android.IntentIntegrator;
+import com.google.zxing.integration.android.IntentResult;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Callable;
 import org.json.*;
 import java.io.*;
 import java.util.*;
@@ -19,6 +24,10 @@ import java.util.*;
 public class MainActivity extends Activity {
     private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34;
     private Catalog catalog;
+    private static final String IDENTIFIER="Identificador (ISBN / ISSN / EAN / UPC)";
+    private File captureFile;
+    private boolean busy;
+    private int pageLimit=48;
     private boolean dark=true, grid=true;
     private int bg, surface, text, muted, accent, green, line;
     private LinearLayout root, results, photoStrip;
@@ -32,8 +41,31 @@ public class MainActivity extends Activity {
         super.onCreate(state);
         dark=getPreferences(0).getBoolean("dark",true);grid=getPreferences(0).getBoolean("grid",true);
         colors();
-        try {catalog=new Catalog(this);home();}
+        try {
+            catalog=new Catalog(this);
+            if(state!=null&&state.getString("draft")!=null){
+                draft=new JSONObject(state.getString("draft"));
+                String capture=state.getString("capture");if(capture!=null)captureFile=new File(capture);
+                editor();
+            }else {home();if(catalog.migrated)notice("Catálogo migrado a SQLite");}
+        }
         catch(Exception e){base();label(root,"No se pudo abrir Katalog",26,text,true);label(root,"Los datos no se han sobrescrito. "+e.getMessage(),15,muted,false);}
+    }
+    @Override protected void onSaveInstanceState(Bundle b){
+        super.onSaveInstanceState(b);
+        if(draft!=null&&screen.equals("editor")){collect();b.putString("draft",draft.toString());}
+        if(captureFile!=null)b.putString("capture",captureFile.getAbsolutePath());
+    }
+    @Override protected void onDestroy(){if(catalog!=null&&!busy)catalog.close();super.onDestroy();}
+    private <T> void task(String title,Callable<T> operation,java.util.function.Consumer<T> completed){
+        if(busy){notice("Espera a que termine la operación");return;}
+        busy=true;ProgressDialog progress=new ProgressDialog(this);progress.setMessage(title);progress.setCancelable(false);progress.show();
+        new Thread(()->{
+            T value=null;Exception failure=null;
+            try{value=operation.call();}catch(Exception e){failure=e;}
+            final T result=value;final Exception err=failure;
+            runOnUiThread(()->{busy=false;if(isDestroyed()||isFinishing()){if(catalog!=null)catalog.close();return;}progress.dismiss();if(err!=null)error(err);else completed.accept(result);});
+        },"katalog-worker").start();
     }
     @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(catalog!=null&&screen.equals("home"))home();}
     private int d(float x){return Math.round(x*getResources().getDisplayMetrics().density);}
@@ -79,7 +111,7 @@ public class MainActivity extends Activity {
     private void notice(String message){Toast.makeText(this,message,Toast.LENGTH_LONG).show();}
     private void error(Exception e){new AlertDialog.Builder(this).setTitle("No se pudo completar").setMessage(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()).setPositiveButton("Aceptar",null).show();}
     private void home(){
-        screen="home";draft=null;base();heading("katalog","Tu colección personal",null);
+        screen="home";draft=null;pageLimit=48;base();heading("katalog","Tu colección personal",null);
         LinearLayout top=row();
         TextView total=label(top,catalog.items().length()+" registros",15,green,true);total.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         top.addView(button(dark?"Modo claro":"Modo oscuro",false,()->{dark=!dark;getPreferences(0).edit().putBoolean("dark",dark).apply();colors();home();}));root.addView(top);gap(root,12);
@@ -89,7 +121,7 @@ public class MainActivity extends Activity {
         pair(root,sort,()->choose("Ordenar",Arrays.asList("Recientes","Título A–Z","Título Z–A","Año"),s->{sort=s;home();}),
             grid?"Vista: carátulas":"Vista: lista",()->{grid=!grid;getPreferences(0).edit().putBoolean("grid",grid).apply();home();});
         results=scrolling();populate();
-        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){query=s.toString();populate();} public void afterTextChanged(Editable e){}});
+        search.addTextChangedListener(new TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int b,int c){query=s.toString();pageLimit=48;populate();} public void afterTextChanged(Editable e){}});
         gap(root,8);action(root,"+  Nuevo registro",true,this::newItem);
         pair(root,"Estadísticas",this::stats,"Administrar",this::manage);
     }
@@ -103,10 +135,11 @@ public class MainActivity extends Activity {
     private void populate(){
         results.removeAllViews();List<JSONObject> all=filtered();
         if(all.isEmpty()){gap(results,24);label(results,catalog.items().length()==0?"Tu colección empieza aquí":"No hay coincidencias",21,text,true);gap(results,8);label(results,catalog.items().length()==0?"Añade tu primer libro, disco, cómic u otro objeto.":"Cambia los filtros o la búsqueda.",15,muted,false);return;}
+        int shown=Math.min(pageLimit,all.size());
         int width=(int)(getResources().getDisplayMetrics().widthPixels/getResources().getDisplayMetrics().density);
         int cols=grid?Math.max(2,Math.min(5,(width-24)/165)):1;
         LinearLayout r=null;
-        for(int i=0;i<all.size();i++){if(i%cols==0){r=row();r.setGravity(Gravity.TOP);results.addView(r);gap(results,10);}
+        for(int i=0;i<shown;i++){if(i%cols==0){r=row();r.setGravity(Gravity.TOP);results.addView(r);gap(results,10);}
             JSONObject item=all.get(i);LinearLayout card=grid?col():row();card.setPadding(d(10),d(10),d(10),d(10));card.setBackground(shape(surface,12));card.setOnClickListener(v->open(item));card.setClickable(true);card.setFocusable(true);
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);cp.setMargins(d(3),0,d(3),0);r.addView(card,cp);
             ImageView cover=cover(item);card.addView(cover,grid?new LinearLayout.LayoutParams(-1,d(155)):new LinearLayout.LayoutParams(d(58),d(76)));
@@ -116,20 +149,21 @@ public class MainActivity extends Activity {
             TextView author=label(info,Catalog.field(item,"Autor / artista"),13,muted,false);author.setMaxLines(1);author.setEllipsize(TextUtils.TruncateAt.END);
             label(info,Catalog.field(item,"Estado"),12,green,false);
         }
-        if(r!=null && all.size()%cols!=0)for(int i=all.size()%cols;i<cols;i++)r.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        if(r!=null && shown%cols!=0)for(int i=shown%cols;i<cols;i++)r.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        if(shown<all.size()){label(results,shown+" de "+all.size()+" registros",13,muted,false);action(results,"Mostrar más",false,()->{pageLimit+=48;populate();});}
     }
     private ImageView cover(JSONObject item){
         ImageView image=new ImageView(this);image.setBackground(shape(line,8));image.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        JSONArray a=item.optJSONArray("photos");if(a!=null&&a.length()>0){Bitmap b=decode(a.optString(0));if(b!=null){image.setImageBitmap(b);return image;}}
+        JSONArray a=item.optJSONArray("photos");if(a!=null&&a.length()>0){Bitmap b=catalog.photos.preview(a.optString(0),true);if(b!=null){image.setImageBitmap(b);return image;}}
         image.setImageResource(android.R.drawable.ic_menu_gallery);image.setColorFilter(muted);image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);image.setContentDescription("Sin fotografía");return image;
     }
-    private Bitmap decode(String encoded){try{byte[] b=android.util.Base64.decode(encoded,android.util.Base64.DEFAULT);BitmapFactory.Options opt=new BitmapFactory.Options();opt.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(b,0,b.length,opt);if(opt.outWidth<1||opt.outHeight<1)return null;opt.inSampleSize=1;while(Math.max(opt.outWidth,opt.outHeight)/opt.inSampleSize>1300)opt.inSampleSize*=2;opt.inJustDecodeBounds=false;return BitmapFactory.decodeByteArray(b,0,b.length,opt);}catch(Exception e){return null;}}
     private void newItem(){choose("Tipo de objeto",catalog.categories(),s->{try{draft=Catalog.item(s);editor();}catch(Exception e){error(e);}});}
     private void open(JSONObject item){try{draft=Catalog.copy(item);editor();}catch(Exception e){error(e);}}
     private void editor(){
         screen="editor";base();inputs.clear();stateInput=null;
         heading("Ficha",draft.optString("category"),this::confirmBack);LinearLayout body=scrolling();
         photoStrip=col();body.addView(photoStrip);showPhotos();pair(body,"Tomar foto",this::camera,"Elegir imagen",this::pick);
+        pair(body,"Escanear código",this::scan,"Consultar ISBN",this::askIsbn);
         JSONObject values=draft.optJSONObject("fields");LinkedHashSet<String> fields=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));
         JSONArray template=catalog.cats().optJSONArray(draft.optString("category"));for(int i=0;template!=null&&i<template.length();i++)fields.add(template.optString(i));
         values.keys().forEachRemaining(fields::add);
@@ -147,18 +181,75 @@ public class MainActivity extends Activity {
     private void showPhotos(){
         photoStrip.removeAllViews();JSONArray pics=draft.optJSONArray("photos");label(photoStrip,"Fotografías  ·  "+pics.length()+"/12",14,muted,true);gap(photoStrip,8);
         if(pics.length()==0){TextView t=label(photoStrip,"Sin carátula",20,muted,false);t.setGravity(Gravity.CENTER);t.setBackground(shape(surface,10));t.setHeight(d(125));}
-        else{HorizontalScrollView h=new HorizontalScrollView(this);LinearLayout r=row();h.addView(r);photoStrip.addView(h);for(int i=0;i<pics.length();i++){int index=i;LinearLayout a=col();ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.CENTER_CROP);img.setImageBitmap(decode(pics.optString(i)));a.addView(img,new LinearLayout.LayoutParams(d(124),d(156)));a.addView(button(i==0?"Portada · Quitar":"Quitar",false,()->{pics.remove(index);showPhotos();}));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMargins(0,0,d(8),0);r.addView(a,p);}}
+        else {
+            HorizontalScrollView h=new HorizontalScrollView(this);LinearLayout r=row();h.addView(r);photoStrip.addView(h);
+            for(int i=0;i<pics.length();i++){
+                int index=i;String ref=pics.optString(i);LinearLayout a=col();ImageView img=new ImageView(this);img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                img.setImageBitmap(catalog.photos.preview(ref,true));img.setContentDescription("Fotografía "+(i+1));img.setOnClickListener(v->previewPhoto(ref));a.addView(img,new LinearLayout.LayoutParams(d(124),d(156)));
+                if(i==0)label(a,"Portada",13,green,true);
+                else a.addView(button("Hacer portada",false,()->{try{JSONArray moved=new JSONArray().put(ref);for(int j=0;j<pics.length();j++)if(j!=index)moved.put(pics.getString(j));draft.put("photos",moved);showPhotos();}catch(Exception e){error(e);}}));
+                a.addView(button("Quitar",false,()->{pics.remove(index);showPhotos();}));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-2,-2);p.setMargins(0,0,d(8),0);r.addView(a,p);
+            }
+        }
         gap(photoStrip,10);
     }
-    private void camera(){if(draft.optJSONArray("photos").length()>=12){notice("Máximo: 12 fotografías");return;}try{startActivityForResult(new Intent(MediaStore.ACTION_IMAGE_CAPTURE),CAMERA);}catch(ActivityNotFoundException e){notice("No hay cámara disponible");}}
-    private void pick(){if(draft.optJSONArray("photos").length()>=12){notice("Máximo: 12 fotografías");return;}Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}
-    private void addPhoto(Bitmap b)throws Exception{if(b==null)throw new IOException("No se pudo leer la imagen");float scale=Math.min(1f,1100f/Math.max(b.getWidth(),b.getHeight()));if(scale<1)b=Bitmap.createScaledBitmap(b,Math.max(1,(int)(b.getWidth()*scale)),Math.max(1,(int)(b.getHeight()*scale)),true);
-        ByteArrayOutputStream out=new ByteArrayOutputStream();b.compress(Bitmap.CompressFormat.JPEG,82,out);draft.optJSONArray("photos").put(android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP));showPhotos();}
-    private Bitmap loadPhoto(Uri uri)throws IOException{
-        BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;
-        try(InputStream in=getContentResolver().openInputStream(uri)){BitmapFactory.decodeStream(in,null,o);}if(o.outWidth<=0||o.outHeight<=0)throw new IOException("Formato de imagen inválido");
-        o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>2200)o.inSampleSize*=2;o.inJustDecodeBounds=false;
-        try(InputStream in=getContentResolver().openInputStream(uri)){return BitmapFactory.decodeStream(in,null,o);}
+    private void previewPhoto(String ref){
+        Bitmap b=catalog.photos.preview(ref,false);if(b==null){notice("Imagen no disponible");return;}
+        ImageView view=new ImageView(this);view.setScaleType(ImageView.ScaleType.FIT_CENTER);view.setAdjustViewBounds(true);view.setImageBitmap(b);
+        new AlertDialog.Builder(this).setView(view).setPositiveButton("Cerrar",null).show();
+    }
+    private boolean roomForPhoto(){if(draft.optJSONArray("photos").length()>=12){notice("Máximo: 12 fotografías");return false;}return true;}
+    private void camera(){
+        if(!roomForPhoto())return;collect();
+        if(checkSelfPermission(android.Manifest.permission.CAMERA)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.CAMERA},60);return;}
+        try{
+            File dir=new File(getCacheDir(),"camera");if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("No se pudo crear la carpeta de cámara");
+            captureFile=File.createTempFile("capture-",".jpg",dir);
+            Uri uri=FileProvider.getUriForFile(this,getPackageName()+".camera",captureFile);
+            Intent i=new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT,uri);
+            i.setClipData(ClipData.newRawUri("photo",uri));i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivityForResult(i,CAMERA);
+        }catch(Exception e){if(captureFile!=null)captureFile.delete();captureFile=null;error(e);}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){super.onRequestPermissionsResult(request,permissions,grants);if(request==60&&draft!=null){if(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)camera();else notice("Permiso de cámara no concedido");}}
+    private void pick(){if(!roomForPhoto())return;collect();Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("image/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,PICK);}
+    private void addPhotoUri(Uri uri,File temporary){
+        if(!roomForPhoto())return;
+        task("Procesando fotografía…",()->{try{return catalog.photos.fromUri(uri);}finally{if(temporary!=null)temporary.delete();}},ref->{draft.optJSONArray("photos").put(ref);showPhotos();});
+    }
+    private void scan(){
+        collect();
+        new IntentIntegrator(this).setDesiredBarcodeFormats(Arrays.asList("EAN_13","EAN_8","UPC_A","UPC_E","CODE_128","CODE_39")).setPrompt("Alinea el código de barras dentro del recuadro").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
+    }
+    private void scanned(String code){
+        if(code==null||code.trim().isEmpty())return;String isbn=Isbn.canonical(code);
+        try{collect();draft.getJSONObject("fields").put(IDENTIFIER,code);editor();
+            if(isbn!=null)new AlertDialog.Builder(this).setTitle("ISBN detectado").setMessage(isbn+"\n¿Consultar Open Library? Se enviará únicamente el ISBN al servicio.").setNegativeButton("Solo guardar código",null).setPositiveButton("Consultar",(a,b)->lookup(isbn)).show();
+            else notice("Código registrado. Puedes completar los datos manualmente.");
+        }catch(Exception e){error(e);}
+    }
+    private void askIsbn(){
+        collect();String current=Catalog.field(draft,IDENTIFIER);if(current.isEmpty())current=Catalog.field(draft,"ISBN-13");if(current.isEmpty())current=Catalog.field(draft,"ISBN-10");
+        EditText e=input(current,"ISBN-10 o ISBN-13",false);
+        AlertDialog dlg=new AlertDialog.Builder(this).setTitle("Consultar Open Library").setMessage("Se enviará únicamente el ISBN introducido al servicio.").setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Buscar",null).create();
+        dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(w->{String isbn=Isbn.canonical(e.getText().toString());if(isbn==null){e.setError("ISBN inválido");return;}dlg.dismiss();try{draft.getJSONObject("fields").put(IDENTIFIER,isbn);editor();lookup(isbn);}catch(Exception ex){error(ex);}}));dlg.show();
+    }
+    private void lookup(String code){
+        task("Consultando Open Library…",()->BookLookup.lookup(code),result->{
+            if(result==null){notice("No se encontraron datos. El código permanece en la ficha.");return;}
+            StringBuilder details=new StringBuilder();for(Map.Entry<String,String> e:result.fields.entrySet())details.append(e.getKey()).append(": ").append(e.getValue()).append("\n");
+            LinearLayout box=col();box.setPadding(d(20),d(8),d(20),d(8));TextView t=new TextView(this);t.setText(details.toString());box.addView(t);
+            CheckBox cover=new CheckBox(this);cover.setText("Añadir carátula de Open Library");cover.setChecked(result.hasCover&&draft.optJSONArray("photos").length()==0);cover.setEnabled(result.hasCover&&draft.optJSONArray("photos").length()<12);if(result.hasCover)box.addView(cover);
+            new AlertDialog.Builder(this).setTitle("Información encontrada").setView(box).setNegativeButton("Cancelar",null).setNeutralButton("Reemplazar",(a,b)->applyBook(result,true,cover.isEnabled()&&cover.isChecked())).setPositiveButton("Rellenar vacíos",(a,b)->applyBook(result,false,cover.isEnabled()&&cover.isChecked())).show();
+        });
+    }
+    private void applyBook(BookLookup.Result result,boolean replace,boolean cover){
+        try{
+            collect();JSONObject f=draft.getJSONObject("fields");
+            for(Map.Entry<String,String> e:result.fields.entrySet())if(replace||f.optString(e.getKey()).trim().isEmpty())f.put(e.getKey(),e.getValue());
+            editor();
+            if(cover&&roomForPhoto())task("Descargando carátula…",()->catalog.photos.store(BookLookup.cover(result.isbn)),ref->{draft.optJSONArray("photos").put(ref);showPhotos();});
+        }catch(Exception e){error(e);}
     }
     private void askText(String title,String hint,java.util.function.Consumer<String> next){EditText e=input("",hint,false);AlertDialog dlg=new AlertDialog.Builder(this).setTitle(title).setView(e).setNegativeButton("Cancelar",null).setPositiveButton("Aceptar",null).create();dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{String s=e.getText().toString().trim();if(s.isEmpty()){e.setError("Escribe un nombre");return;}dlg.dismiss();next.accept(s);}));dlg.show();}
     private void manage(){
@@ -169,24 +260,41 @@ public class MainActivity extends Activity {
         action(p,"Importar CSV / JSON",false,this::importFile);action(p,"Exportar JSON completo",false,()->exportFile(EXPORT_JSON));action(p,"Exportar CSV",false,()->exportFile(EXPORT_CSV));
         label(p,"JSON incluye categorías, campos y fotos. CSV contiene columnas editables y metadatos de respaldo. Importar combina registros sin sobrescribir identificadores existentes.",13,muted,false);
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
-        label(p,"Katalog 0.1.0  ·  Desarrollo",13,muted,false);
+        label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
+        action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
+        label(p,"Katalog 0.2.0  ·  Desarrollo",13,muted,false);
     }
     private void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
     private void exportFile(int req){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(req==EXPORT_JSON?"application/json":"text/csv");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,req==EXPORT_JSON?"katalog-backup.json":"katalog.csv");startActivityForResult(i,req);}
     @Override protected void onActivityResult(int request,int result,Intent intent){
-        super.onActivityResult(request,result,intent);if(result!=RESULT_OK||intent==null)return;
-        try{
-            if(request==CAMERA&&draft!=null){Bundle e=intent.getExtras();addPhoto(e==null?null:(Bitmap)e.get("data"));return;}
-            Uri uri=intent.getData();if(uri==null)return;
-            if(request==PICK&&draft!=null){addPhoto(loadPhoto(uri));return;}
-            if(request==IMPORT){
+        super.onActivityResult(request,result,intent);
+        IntentResult scanned=IntentIntegrator.parseActivityResult(request,result,intent);
+        if(scanned!=null){if(draft!=null&&scanned.getContents()!=null)scanned(scanned.getContents());return;}
+        if(request==CAMERA){File file=captureFile;captureFile=null;
+            if(result==RESULT_OK&&draft!=null&&file!=null&&file.length()>0){addPhotoUri(FileProvider.getUriForFile(this,getPackageName()+".camera",file),file);}
+            else{if(file!=null)file.delete();if(result==RESULT_OK)notice("No se recibió la fotografía");}return;
+        }
+        if(result!=RESULT_OK||intent==null)return;
+        Uri uri=intent.getData();if(uri==null)return;
+        if(request==PICK&&draft!=null){addPhotoUri(uri,null);return;}
+        if(request==IMPORT){
+            task("Leyendo respaldo…",()->{
                 String raw;try(InputStream in=getContentResolver().openInputStream(uri)){raw=Catalog.read(in);}
-                String clean=raw.replaceFirst("^\uFEFF","").trim();JSONObject incoming=clean.startsWith("{")?Catalog.checked(new JSONObject(clean)):Catalog.fromCsv(raw);
-                int count=incoming.getJSONArray("items").length();new AlertDialog.Builder(this).setTitle("Importar "+count+" registros").setMessage("Se combinará con tu catálogo actual. Los identificadores ya existentes se omitirán sin reemplazar los datos.").setNegativeButton("Cancelar",null).setPositiveButton("Importar",(a,b)->{try{int n=catalog.merge(incoming);manage();notice(n+" registros añadidos");}catch(Exception e){error(e);}}).show();
-            }else if(request==EXPORT_JSON||request==EXPORT_CSV){
-                String raw=request==EXPORT_JSON?catalog.data.toString(2):catalog.csv();try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("No se pudo abrir el destino");out.write(raw.getBytes(java.nio.charset.StandardCharsets.UTF_8));}notice("Respaldo exportado");
-            }
-        }catch(Exception e){error(e);}
+                String clean=raw.replaceFirst("^\uFEFF","").trim();
+                return clean.startsWith("{")?Catalog.checked(new JSONObject(clean)):Catalog.fromCsv(raw);
+            },incoming->{
+                int count=incoming.optJSONArray("items").length();new AlertDialog.Builder(this).setTitle("Importar "+count+" registros").setMessage("Se combinará con el catálogo. Los UUID existentes no se sobrescribirán.").setNegativeButton("Cancelar",null).setPositiveButton("Importar",(a,b)->task("Importando…",()->catalog.merge(incoming),n->{manage();notice(n+" registros añadidos");})).show();
+            });
+        }else if(request==EXPORT_JSON||request==EXPORT_CSV){
+            task("Exportando respaldo…",()->{
+                try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("No se pudo abrir destino");
+                    Writer writer=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8));
+                    if(request==EXPORT_JSON)catalog.writeJson(writer);else catalog.writeCsv(writer);
+                }
+                return true;
+            },ok->notice("Respaldo exportado"));
+        }
     }
     private void stats(){
         screen="stats";base();heading("Estadísticas","Resumen de tu catálogo",this::home);LinearLayout p=scrolling();
