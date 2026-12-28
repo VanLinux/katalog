@@ -21,14 +21,15 @@ final class PhotoStore {
         directory=new File(context.getFilesDir(),"photos");
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("No se pudo crear el almacén de fotos");
     }
-    private static boolean validId(String id){return id!=null&&id.matches("[a-f0-9]{64}");}
+    static boolean validId(String id){return id!=null&&id.matches("[a-f0-9]{64}");}
     private File original(String id){if(!validId(id))throw new IllegalArgumentException("Referencia de imagen inválida");return new File(directory,id+".img");}
     private File thumbnail(String id){if(!validId(id))throw new IllegalArgumentException("Referencia de imagen inválida");return new File(directory,id+".thumb.jpg");}
     boolean exists(String id){return validId(id)&&original(id).isFile();}
-    String importBase64(String encoded)throws Exception{
+    String importBase64(String encoded)throws Exception{return importBase64(encoded,null);}
+    String importBase64(String encoded,Set<String> created)throws Exception{
         if(encoded.length()>(MAX_IMAGE*4L/3+32))throw new IOException("Fotografía de respaldo demasiado grande");
         byte[] bytes=Base64.decode(encoded,Base64.DEFAULT);
-        return store(bytes);
+        return store(bytes,created);
     }
     String base64(String id)throws IOException{
         File file=original(id);if(!file.isFile())throw new IOException("Falta una fotografía del catálogo");
@@ -74,22 +75,31 @@ final class PhotoStore {
             return store(out.toByteArray());
         }finally{b.recycle();}
     }
-    String store(byte[] bytes)throws Exception{
+    String store(byte[] bytes)throws Exception{return store(bytes,null);}
+    String store(byte[] bytes,Set<String> created)throws Exception{
         if(bytes.length==0||bytes.length>MAX_IMAGE)throw new IOException("Fotografía demasiado grande (máximo 8 MiB)");
         BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;
         BitmapFactory.decodeByteArray(bytes,0,bytes.length,bounds);
         if(bounds.outWidth<1||bounds.outHeight<1||(long)bounds.outWidth*bounds.outHeight>100_000_000L)throw new IOException("Fotografía inválida");
-        byte[] hash=MessageDigest.getInstance("SHA-256").digest(bytes);
-        StringBuilder id=new StringBuilder();for(byte b:hash)id.append(String.format(Locale.ROOT,"%02x",b&255));
-        File dst=original(id.toString());
+        String id=sha256(bytes);
+        File dst=original(id);
         if(!dst.exists()){
             File tmp=File.createTempFile("photo-",".tmp",directory);
             try{try(FileOutputStream out=new FileOutputStream(tmp)){out.write(bytes);out.getFD().sync();}
                 if(!tmp.renameTo(dst)&&!dst.isFile())throw new IOException("No se pudo almacenar la foto");
+                if(created!=null)created.add(id);
             }finally{tmp.delete();}
         }
-        return id.toString();
+        return id;
     }
+    static String sha256(byte[] bytes)throws Exception{
+        byte[] hash=MessageDigest.getInstance("SHA-256").digest(bytes);
+        StringBuilder id=new StringBuilder(64);for(byte b:hash)id.append(String.format(Locale.ROOT,"%02x",b&255));return id.toString();
+    }
+    byte[] raw(String id)throws IOException{
+        try(InputStream in=new FileInputStream(original(id))){return bytes(in,MAX_IMAGE);}
+    }
+    void discard(String id){if(validId(id)){original(id).delete();thumbnail(id).delete();}}
     Bitmap preview(String id,boolean small){
         try{
             if(small){

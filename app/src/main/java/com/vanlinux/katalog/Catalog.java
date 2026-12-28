@@ -40,9 +40,10 @@ final class Catalog {
         }
         data=checked(CatalogDb.load(db));
     }
-    private JSONObject localize(JSONObject portable)throws Exception{
+    private JSONObject localize(JSONObject portable)throws Exception{return localize(portable,null);}
+    private JSONObject localize(JSONObject portable,Set<String> created)throws Exception{
         JSONObject item=copy(portable);JSONArray incoming=item.getJSONArray("photos"),refs=new JSONArray();
-        for(int i=0;i<incoming.length();i++)refs.put(photos.importBase64(incoming.getString(i)));
+        for(int i=0;i<incoming.length();i++)refs.put(photos.importBase64(incoming.getString(i),created));
         return item.put("photos",refs);
     }
     private void refresh() throws JSONException{data=checked(CatalogDb.load(db));}
@@ -116,14 +117,15 @@ final class Catalog {
         while((n=in.read(b))!=-1){if(out.size()+n>MAX_BYTES)throw new IOException("El respaldo supera el límite actual de importación de 64 MiB");out.write(b,0,n);}
         return out.toString(StandardCharsets.UTF_8.name());
     }
-    void writeCsv(Writer out) throws Exception {
+    void writeCsv(Writer out) throws Exception {writeCsv(out,true);}
+    void writeCsv(Writer out,boolean includePhotos) throws Exception {
         List<String> head=new ArrayList<>(Arrays.asList("id","category"));head.addAll(Arrays.asList(COMMON));
         // Preserve all per-item and template fields as normal CSV columns, plus full metadata.
         LinkedHashSet<String> custom=new LinkedHashSet<>();
         for(String cat:categories()){JSONArray f=cats().optJSONArray(cat);for(int i=0;i<f.length();i++)custom.add(f.optString(i));}
         for(JSONObject o:list())o.optJSONObject("fields").keys().forEachRemaining(custom::add);
         custom.removeAll(head);custom.removeAll(Arrays.asList("photos_json","category_fields_json","fields_json","updatedAt"));head.addAll(custom);
-        head.addAll(Arrays.asList("fields_json","photos_json","category_fields_json","updatedAt"));out.write(Csv.write(Collections.singletonList(head)));
+        head.add("fields_json");if(includePhotos)head.add("photos_json");head.addAll(Arrays.asList("category_fields_json","updatedAt"));out.write(Csv.write(Collections.singletonList(head)));
         for(JSONObject o:list()){
             List<String> r=new ArrayList<>();
             for(String k:head) switch(k) {
@@ -147,52 +149,47 @@ final class Catalog {
         }out.write("]}");out.flush();
     }
     static JSONObject fromCsv(String text)throws Exception{
-        List<List<String>> rows=Csv.parse(text);if(rows.isEmpty())throw new IOException("CSV vacío");
-        List<String> head=rows.get(0); Set<String> seen=new HashSet<>(head);if(seen.size()!=head.size())throw new IOException("Columnas duplicadas");
-        JSONObject result=initial();JSONArray items=result.getJSONArray("items");JSONObject cats=result.getJSONObject("categories");
-        for(int i=1;i<rows.size();i++){
-            List<String> vals=rows.get(i);if(vals.stream().allMatch(s -> s.trim().isEmpty()))continue;
-            if(vals.size()!=head.size())throw new IOException("Fila "+(i+1)+": número de columnas incorrecto");
-            Map<String,String> map=new LinkedHashMap<>();for(int k=0;k<head.size();k++)map.put(head.get(k).trim(),vals.get(k));
-            String cat=map.getOrDefault("category",map.getOrDefault("Categoría","Libros")).trim();if(cat.isEmpty())cat="Libros";
-            if(!cats.has(cat)) cats.put(cat,new JSONArray());
-            if(!map.getOrDefault("category_fields_json","").isEmpty())cats.put(cat,new JSONArray(map.get("category_fields_json")));
-            JSONObject o=item(cat), fields=o.getJSONObject("fields");
-            if(!map.getOrDefault("id","").isEmpty())o.put("id",map.get("id"));
-            if(!map.getOrDefault("fields_json","").isEmpty())fields=new JSONObject(map.get("fields_json"));
-            for(Map.Entry<String,String> e:map.entrySet()){
-                String k=e.getKey(); if(Arrays.asList("id","category","Categoría","photos_json","category_fields_json","fields_json","updatedAt").contains(k))continue;
-                if(k.equalsIgnoreCase("title")||k.equalsIgnoreCase("titulo"))k="Título";
-                else if(k.equalsIgnoreCase("author")||k.equalsIgnoreCase("autor"))k="Autor / artista";
-                else if(k.equalsIgnoreCase("isbn"))k="Identificador (ISBN / ISSN / EAN / UPC)";
-                if(!e.getValue().isEmpty()||fields.has(k)||Arrays.asList(COMMON).contains(k)) fields.put(k,e.getValue());
-            }
-            o.put("fields",fields);
-            if(!map.getOrDefault("updatedAt","").isEmpty())o.put("updatedAt",Long.parseLong(map.get("updatedAt")));
-            if(!map.getOrDefault("photos_json","").isEmpty())o.put("photos",new JSONArray(map.get("photos_json")));
-            if(fields.optString("Título").trim().isEmpty())throw new IOException("Fila "+(i+1)+": falta título");
-            items.put(o);
-        }return checked(result);
+        CsvImport.Source source=new CsvImport.Source(text);
+        CsvImport.Parsed parsed=CsvImport.parse(source,source.defaults(),"Libros");
+        if(parsed.invalid>0)throw new IOException(String.join("\n",parsed.errors));
+        return parsed.catalog;
     }
     int merge(JSONObject incoming)throws Exception {
-        checked(incoming);JSONObject cats=cats(),other=incoming.getJSONObject("categories");JSONArray add=incoming.getJSONArray("items");
-        Set<String> ids=new HashSet<>();for(JSONObject o:list())ids.add(o.optString("id"));
-        int n=0;
-        db.beginTransaction();
+        ImportPlanner.Plan plan=ImportPlanner.build(incoming,list(),ImportPlanner.Mode.PRESERVE_COPIES);
+        applyPlan(plan,false);return plan.added;
+    }
+    void applyPlan(ImportPlanner.Plan plan,boolean references)throws Exception{
+        JSONObject incoming=checked(plan.incoming),cats=cats(),other=incoming.getJSONObject("categories");
+        Set<String> created=new HashSet<>();
+        boolean committed=false;
         try{
-            Iterator<String> keys=other.keys();
-            while(keys.hasNext()){
-                String cat=keys.next();LinkedHashSet<String> all=new LinkedHashSet<>();
-                JSONArray a=cats.optJSONArray(cat),b=other.getJSONArray(cat);
-                if(a!=null)for(int i=0;i<a.length();i++)all.add(a.getString(i));for(int i=0;i<b.length();i++)all.add(b.getString(i));
-                CatalogDb.putCategory(db,cat,new JSONArray(all));
+            db.beginTransaction();
+            try{
+                Iterator<String> keys=other.keys();
+                while(keys.hasNext()){
+                    String cat=keys.next();LinkedHashSet<String> all=new LinkedHashSet<>();
+                    JSONArray a=cats.optJSONArray(cat),b=other.getJSONArray(cat);
+                    if(a!=null)for(int i=0;i<a.length();i++)all.add(a.getString(i));for(int i=0;i<b.length();i++)all.add(b.getString(i));
+                    CatalogDb.putCategory(db,cat,new JSONArray(all));
+                }
+                for(ImportPlanner.Entry entry:plan.entries){
+                    if(entry.action==ImportPlanner.Action.SKIP)continue;
+                    JSONObject item=references?entry.item:localize(entry.item,created);
+                    JSONArray refs=item.getJSONArray("photos");for(int i=0;i<refs.length();i++)if(!photos.exists(refs.getString(i)))throw new IOException("Falta una fotografía");
+                    CatalogDb.putRecord(db,item);
+                }
+                db.setTransactionSuccessful();
+            }finally{db.endTransaction();}
+            committed=true;refresh();
+        }finally{if(!committed)discardCreated(created);}
+    }
+    // Only remove files created by a failed import, and never a referenced file.
+    void discardCreated(Set<String> created){
+        for(String id:created){
+            try(android.database.Cursor c=db.rawQuery("SELECT 1 FROM record_photos WHERE photo_id=? LIMIT 1",new String[]{id})){
+                if(!c.moveToFirst())photos.discard(id);
             }
-            for(int i=0;i<add.length();i++){
-                JSONObject o=add.getJSONObject(i);if(ids.add(o.getString("id"))){CatalogDb.putRecord(db,localize(o));n++;}
-            }
-            db.setTransactionSuccessful();
-        }finally{db.endTransaction();}
-        refresh();return n;
+        }
     }
     static String normalizedCode(String s){return s.replaceAll("[\\s-]","").toUpperCase(Locale.ROOT);}
     static Set<String> codes(JSONObject item){

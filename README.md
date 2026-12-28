@@ -2,7 +2,7 @@
 
 Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.2.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.3.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
 
@@ -16,7 +16,9 @@ Catálogo personal universal para Android, con una interfaz Gruvbox y funcionami
 - Consulta opcional de metadatos y portada en Open Library; confirmado por el usuario, sin enviar el catálogo.
 - SQLite con fotos en archivos separados, miniaturas y limpieza de archivos sin referencia.
 - Indicadores por categoría/estado y moneda, y progreso básico de series/tomos.
-- Importar y exportar CSV y JSON mediante el selector de documentos de Android. El JSON lleva imágenes y categorías, y es el respaldo preferente.
+- Importar y exportar CSV y JSON; mapeo de columnas, categoría predeterminada, validación de filas, vista previa y estrategias para duplicados.
+- Respaldo completo .katalog y ZIP con fotos independientes, sin base64; verificación SHA-256 y restauración transaccional. CSV con fotos o solo datos.
+- Workflow opcional de firma permanente; ver [firma](docs/signing.md).
 - Tema claro y oscuro, y enlace a Releases.
 
 ## Compilar y probar
@@ -28,18 +30,19 @@ bash tests/run.sh
 gradle :app:assembleDebug :app:lintDebug :app:testDebugUnitTest
 ```
 
-APK de prueba: `app/build/outputs/apk/debug/app-debug.apk`. El workflow de GitHub Actions genera un artefacto si la compilación y lint terminan correctamente. No contiene firma permanente de distribución.
+APK de prueba: `app/build/outputs/apk/debug/app-debug.apk`. El workflow de GitHub Actions genera un artefacto si la compilación y lint terminan correctamente. El APK debug no tiene firma permanente de distribución. El workflow manual Signed Android APK puede utilizar una clave privada configurada por el propietario.
 
 ## Datos y respaldos
 
-Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; identificadores UUID y fecha de modificación preservados. Las imágenes se guardan en el directorio privado photos/ con referencias SHA-256 y miniaturas. El JSON/CSV de intercambio conserva el esquema 1. No requiere Internet salvo consulta opcional a Open Library. La migración conserva el archivo catalog-v1.json original y no vuelve a ejecutarse después de completarse. La importación combina por UUID sin sobrescribir fichas existentes. No elimina fichas actuales. Para recuperar una copia idéntica en un dispositivo nuevo, importar JSON a un catálogo vacío. Los datos e imágenes permanecen en el almacenamiento de la app hasta exportarlos; desinstalar elimina los datos locales.
+Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; identificadores UUID y fecha de modificación preservados. Las imágenes se guardan en el directorio privado photos/ con referencias SHA-256 y miniaturas. El JSON/CSV de intercambio conserva el esquema 1. No requiere Internet salvo consulta opcional a Open Library. La migración conserva el archivo catalog-v1.json original y no vuelve a ejecutarse después de completarse. La importación permite elegir si omitir coincidencias, conservar UUID distintos o actualizar fichas de UUID coincidente. No elimina fichas ausentes en el respaldo. Para recuperar una copia completa en un dispositivo nuevo, importar .katalog o ZIP a un catálogo vacío conservando ejemplares distintos. Los datos e imágenes permanecen en el almacenamiento de la app hasta exportarlos; desinstalar elimina los datos locales.
 
-- CSV acepta coma, punto y coma o tabulador; UTF-8, comillas dobles y saltos de línea dentro de celdas. Se requiere la columna `Título`, `title` o `titulo`. `category` o `Categoría` son opcionales; por defecto Libros. Otras columnas se guardan como campos personalizados. Exportación propia incluye `fields_json`, `photos_json`, `category_fields_json` para conservar información. Las columnas visibles editadas prevalecen sobre los campos coincidentes en `fields_json`.
+- CSV acepta coma, punto y coma o tabulador; UTF-8, comillas dobles y saltos de línea dentro de celdas. Se requiere asociar una columna a Título (o usar los metadatos propios). Se sugieren asociaciones para encabezados conocidos y se pueden omitir columnas. La categoría predeterminada es seleccionable. Otras columnas pueden guardarse como campos personalizados. Exportación propia incluye `fields_json`, `photos_json`, `category_fields_json` para conservar información. Las columnas visibles editadas prevalecen sobre los campos coincidentes en `fields_json`.
 - JSON incluye categorías, registros, atributos y fotos codificadas en base64. Conserva categorías vacías; CSV no garantiza conservar categorías sin registros.
-- Ya no existe el límite de 40 MiB del catálogo activo. La importación CSV/JSON mantiene un límite provisional de 64 MiB y 8 MiB por imagen; la exportación escribe por registro y puede producir archivos mayores. El respaldo ZIP con importación en streaming se desarrollará en 0.3.x. Es recomendable exportar periódicamente.
-- Los APK debug de distintos ejecutores CI pueden utilizar firmas distintas: antes de desinstalar una versión anterior, guarda un JSON y comprueba que el archivo exista. Una actualización con la misma firma conserva los datos y activa la migración; una reinstalación requiere importar el respaldo. No se ha configurado aún una firma permanente.
+- Ya no existe el límite de 40 MiB del catálogo activo. La importación CSV/JSON mantiene un límite provisional de 64 MiB y 8 MiB por imagen; la exportación escribe por registro y puede producir archivos mayores. El formato .katalog/ZIP separa las fotografías y las procesa una a una; límite de seguridad de 16 GiB de contenido sin comprimir, 64 MiB de manifiesto, 8 MiB por foto y 100 000 fotos únicas. Es recomendable exportar periódicamente; consulta [la especificación](docs/backup-format.md).
+- Los APK debug de distintos ejecutores CI pueden utilizar firmas distintas: antes de desinstalar una versión anterior, guarda un JSON y comprueba que el archivo exista. Una actualización con la misma firma conserva los datos y activa la migración; una reinstalación requiere importar el respaldo. Se ha preparado el workflow, pero la clave permanente debe generarse y configurarse por el propietario. Ver [firma](docs/signing.md).
 - Las cifras monetarias se suman por moneda, sin conversión ni actualización automática de valores. El precio y valor se interpretan como importe total declarado por ficha, no precio unitario.
-- Al importar no se deduplican automáticamente los códigos de distintos UUID; el usuario revisará esos casos en un importador avanzado.
+- Los respaldos JSON y .katalog/ZIP preservan por defecto UUID distintos, incluso con ISBN repetido. CSV omite por defecto posibles coincidencias. El usuario puede seleccionar otra estrategia antes de aplicar. Una actualización por UUID reemplaza la ficha completa, incluidas sus fotos. Las filas inválidas se muestran y solo se excluyen si se confirma la importación.
+- [CSV de ejemplo](docs/example-import.csv) con datos ficticios para probar el mapeo.
 
 ## Roadmap hasta 1.0
 

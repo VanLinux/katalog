@@ -6,8 +6,23 @@ android {
         applicationId 'com.vanlinux.katalog'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.2.0'
+        versionCode 3
+        versionName '0.3.0'
+    }
+    def releaseStore = System.getenv('KATALOG_KEYSTORE_FILE')
+    def releaseStorePassword = System.getenv('KATALOG_STORE_PASSWORD')
+    def releaseAlias = System.getenv('KATALOG_KEY_ALIAS')
+    def releaseKeyPassword = System.getenv('KATALOG_KEY_PASSWORD')
+    if (releaseStore && releaseStorePassword && releaseAlias && releaseKeyPassword) {
+        signingConfigs {
+            release {
+                storeFile file(releaseStore)
+                storePassword releaseStorePassword
+                keyAlias releaseAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.release
     }
     testOptions { unitTests.includeAndroidResources = true }
     compileOptions {

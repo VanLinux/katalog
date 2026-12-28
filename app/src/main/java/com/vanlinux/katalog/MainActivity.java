@@ -22,7 +22,7 @@ import java.io.*;
 import java.util.*;
 
 public class MainActivity extends Activity {
-    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34;
+    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37;
     private Catalog catalog;
     private static final String IDENTIFIER="Identificador (ISBN / ISSN / EAN / UPC)";
     private File captureFile;
@@ -257,15 +257,123 @@ public class MainActivity extends Activity {
         action(p,"+  Crear categoría",true,()->askText("Categoría nueva","Nombre",s->{try{if(s.equals("Todas")||catalog.cats().has(s))throw new IOException("La categoría ya existe");catalog.category(s,null);manage();}catch(Exception e){error(e);}}));
         for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);label(p,cat,18,text,true);label(p,f.length()+" campos especializados",13,muted,false);action(p,"+ Campo de "+cat,false,()->askText("Campo para "+cat,"Nombre",s->{try{catalog.category(cat,s);manage();}catch(Exception e){error(e);}}));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
-        action(p,"Importar CSV / JSON",false,this::importFile);action(p,"Exportar JSON completo",false,()->exportFile(EXPORT_JSON));action(p,"Exportar CSV",false,()->exportFile(EXPORT_CSV));
-        label(p,"JSON incluye categorías, campos y fotos. CSV contiene columnas editables y metadatos de respaldo. Importar combina registros sin sobrescribir identificadores existentes.",13,muted,false);
+        action(p,"Importar colección",true,this::importFile);
+        action(p,"Respaldo completo .katalog",false,()->exportFile(EXPORT_KATALOG));
+        action(p,"Respaldo completo ZIP",false,()->exportFile(EXPORT_ZIP));
+        action(p,"Exportar JSON completo",false,()->exportFile(EXPORT_JSON));
+        pair(p,"CSV con fotos",()->exportFile(EXPORT_CSV),"CSV solo datos",()->exportFile(EXPORT_CSV_DATA));
+        label(p,"Para colecciones grandes utiliza .katalog o ZIP: contienen categorías, fichas y fotografías independientes. CSV y JSON anteriores siguen siendo compatibles.",13,muted,false);
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->new AlertDialog.Builder(this).setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.2.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.3.0  ·  Desarrollo",13,muted,false);
     }
     private void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
-    private void exportFile(int req){Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);i.setType(req==EXPORT_JSON?"application/json":"text/csv");i.addCategory(Intent.CATEGORY_OPENABLE);i.putExtra(Intent.EXTRA_TITLE,req==EXPORT_JSON?"katalog-backup.json":"katalog.csv");startActivityForResult(i,req);}
+    private void exportFile(int req){
+        boolean archive=req==EXPORT_ZIP||req==EXPORT_KATALOG;
+        Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.setType(req==EXPORT_KATALOG?"application/octet-stream":archive?"application/zip":req==EXPORT_JSON?"application/json":"text/csv");
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date());
+        String extension=req==EXPORT_KATALOG?".katalog":req==EXPORT_ZIP?".zip":req==EXPORT_JSON?".json":".csv";
+        i.putExtra(Intent.EXTRA_TITLE,"katalog-"+date+extension);
+        startActivityForResult(i,req);
+    }
+    private static final class ImportSource {
+        JSONObject portable; CsvImport.Source csv; ArchiveBackup.Manifest archive; Uri uri;
+    }
+    private ImportSource readImport(Uri uri)throws Exception{
+        ImportSource source=new ImportSource();source.uri=uri;
+        try(BufferedInputStream stream=new BufferedInputStream(getContentResolver().openInputStream(uri))){
+            stream.mark(8);byte[] magic=new byte[4];int n=0,r;while(n<4&&(r=stream.read(magic,n,4-n))>0)n+=r;stream.reset();
+            if(ArchiveBackup.hasMagic(magic,n)){source.archive=ArchiveBackup.inspect(stream);source.portable=source.archive.catalog;}
+            else{
+                String raw=Catalog.read(stream),clean=raw.replaceFirst("^\uFEFF","").trim();
+                if(clean.startsWith("{"))source.portable=Catalog.checked(new JSONObject(clean));
+                else source.csv=new CsvImport.Source(raw);
+            }
+        }return source;
+    }
+    private Spinner spinner(List<String> values,String selected){
+        Spinner spinner=new Spinner(this);ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,values);
+        spinner.setAdapter(adapter);spinner.setSelection(Math.max(0,values.indexOf(selected)));spinner.setBackground(shape(surface,10));return spinner;
+    }
+    private void mappingScreen(ImportSource source,List<String> selected,String defaultCategory){
+        screen="mapping";base();heading("Asociar columnas",source.csv.headers.size()+" columnas · "+Math.max(0,source.csv.rows.size()-1)+" filas",this::manage);
+        LinearLayout body=scrolling();label(body,"Categoría cuando no hay columna de categoría",14,muted,true);
+        List<String> categories=catalog.categories();if(categories.isEmpty())categories.add("Libros");
+        Spinner fallback=spinner(categories,defaultCategory);body.addView(fallback,new LinearLayout.LayoutParams(-1,d(48)));gap(body,16);
+        label(body,"Campo de destino para cada columna",17,text,true);gap(body,6);
+        label(body,"Los campos se sugieren automáticamente. Puedes cambiar el destino o elegir Omitir.",13,muted,false);gap(body,12);
+        LinkedHashSet<String> targetValues=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));targetValues.addAll(Arrays.asList(CsvImport.SPECIAL));
+        for(String cat:catalog.categories()){JSONArray fields=catalog.cats().optJSONArray(cat);for(int i=0;i<fields.length();i++)targetValues.add(fields.optString(i));}
+        List<Spinner> selectors=new ArrayList<>();List<List<String>> targets=new ArrayList<>();
+        for(int i=0;i<source.csv.headers.size();i++){
+            String header=source.csv.headers.get(i);LinearLayout panel=col();panel.setPadding(d(12),d(8),d(12),d(8));panel.setBackground(shape(surface,10));body.addView(panel);
+            label(panel,header,15,text,true);label(panel,source.csv.example(i),12,muted,false);gap(panel,4);
+            LinkedHashSet<String> values=new LinkedHashSet<>();values.add(CsvImport.IGNORE);values.addAll(targetValues);values.add(header);values.add(selected.get(i));
+            List<String> keys=new ArrayList<>(values);List<String> display=new ArrayList<>();
+            for(String key:keys)display.add(key.isEmpty()?"Omitir columna":key.equals("category")?"Categoría (por fila)":key.equals("id")?"UUID (id)":key);
+            Spinner target=spinner(display,display.get(Math.max(0,keys.indexOf(selected.get(i)))));selectors.add(target);targets.add(keys);panel.addView(target,new LinearLayout.LayoutParams(-1,d(48)));gap(body,8);
+        }
+        gap(root,8);action(root,"Validar y revisar",true,()->{
+            List<String> mapping=new ArrayList<>();for(int i=0;i<selectors.size();i++)mapping.add(targets.get(i).get(selectors.get(i).getSelectedItemPosition()));
+            String def=fallback.getSelectedItem().toString();
+            task("Validando CSV…",()->CsvImport.parse(source.csv,mapping,def),parsed->{
+                if(parsed.catalog.optJSONArray("items").length()==0&&parsed.invalid>0){new AlertDialog.Builder(this).setTitle("No hay filas válidas").setMessage(String.join("\n",parsed.errors)).setPositiveButton("Revisar",null).show();return;}
+                source.portable=parsed.catalog;
+                Runnable back=()->mappingScreen(source,mapping,def);
+                previewImport(source,parsed,ImportPlanner.Mode.SKIP_POSSIBLE,back);
+            });
+        });
+    }
+    private void previewImport(ImportSource source,CsvImport.Parsed csv,ImportPlanner.Mode mode,Runnable back){
+        task("Preparando vista previa…",()->ImportPlanner.build(source.portable,catalog.list(),mode),plan->showPlan(source,csv,plan,back,0));
+    }
+    private void showPlan(ImportSource source,CsvImport.Parsed csv,ImportPlanner.Plan plan,Runnable back,int page){
+        screen="importPreview";base();heading("Revisar importación",plan.entries.size()+" registros válidos",back);LinearLayout body=scrolling();
+        if(source.archive!=null){label(body,source.archive.refs.size()+" fotografías en el respaldo",14,muted,false);gap(body,8);}
+        label(body,"Estrategia",14,muted,true);action(body,plan.mode.label,false,()->{
+            List<String> modes=new ArrayList<>();for(ImportPlanner.Mode m:ImportPlanner.Mode.values())modes.add(m.label);
+            choose("Coincidencias de importación",modes,s->{for(ImportPlanner.Mode m:ImportPlanner.Mode.values())if(m.label.equals(s)){previewImport(source,csv,m,back);break;}});
+        });
+        String description=plan.mode==ImportPlanner.Mode.SKIP_POSSIBLE?"No añade UUID existentes ni coincidencias por código o datos bibliográficos."
+                :plan.mode==ImportPlanner.Mode.PRESERVE_COPIES?"Mantiene UUID distintos aunque coincidan por ISBN o título. Omite UUID ya existentes."
+                :"Reemplaza la ficha completa solo si coincide su UUID. Los UUID distintos se conservan.";
+        label(body,description,13,muted,false);gap(body,12);
+        LinearLayout metrics=row();for(String value:new String[]{plan.added+" nuevas",plan.updated+" actualizadas",plan.skipped+" omitidas"}){
+            TextView t=new TextView(this);t.setText(value);t.setTextSize(15);t.setGravity(Gravity.CENTER);t.setTextColor(green);t.setPadding(d(5),d(12),d(5),d(12));t.setBackground(shape(surface,8));LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(0,-2,1);params.setMargins(d(2),0,d(2),0);metrics.addView(t,params);
+        }body.addView(metrics);gap(body,8);label(body,plan.possible+" posibles coincidencias por código o ficha",13,muted,false);
+        if(csv!=null&&csv.invalid>0){
+            gap(body,12);label(body,csv.invalid+" filas inválidas se excluirán si confirmas",16,accent,true);
+            for(String e:csv.errors)label(body,e,13,muted,false);
+        }
+        gap(body,16);label(body,"Vista previa de registros",19,text,true);gap(body,6);
+        int start=Math.min(page*25,plan.entries.size()),end=Math.min(start+25,plan.entries.size());
+        for(int i=start;i<end;i++){
+            ImportPlanner.Entry entry=plan.entries.get(i);LinearLayout card=col();card.setPadding(d(12),d(8),d(12),d(8));card.setBackground(shape(surface,10));body.addView(card);gap(body,6);
+            String state=entry.action==ImportPlanner.Action.ADD?"Añadir":entry.action==ImportPlanner.Action.UPDATE?"Actualizar":"Omitir";
+            label(card,state+" · "+entry.item.optString("category"),12,entry.action==ImportPlanner.Action.SKIP?accent:green,true);
+            label(card,Catalog.title(entry.item),16,text,true);
+            String author=Catalog.field(entry.item,"Autor / artista");if(!author.isEmpty())label(card,author,13,muted,false);
+            label(card,entry.reason,12,muted,false);
+        }
+        if(plan.entries.isEmpty())label(body,"Sin fichas: solo se combinarán categorías y campos.",14,muted,false);
+        if(plan.entries.size()>25){
+            label(body,(start+1)+"–"+end+" de "+plan.entries.size(),13,muted,false);
+            if(page>0)action(body,"Página anterior",false,()->showPlan(source,csv,plan,back,page-1));
+            if(end<plan.entries.size())action(body,"Página siguiente",false,()->showPlan(source,csv,plan,back,page+1));
+        }
+        gap(root,8);action(root,"Confirmar importación",true,()->{
+            String message="Se añadirán "+plan.added+" fichas y se omitirán "+plan.skipped+".";
+            if(plan.updated>0)message+=" Se reemplazarán "+plan.updated+" fichas completas cuyo UUID coincide.";
+            if(csv!=null&&csv.invalid>0)message+=" Se excluirán "+csv.invalid+" filas inválidas.";
+            new AlertDialog.Builder(this).setTitle("¿Aplicar los cambios?").setMessage(message).setNegativeButton("Revisar",null).setPositiveButton("Importar",(a,b)->task("Importando colección…",()->{
+                if(source.archive!=null){try(InputStream in=getContentResolver().openInputStream(source.uri)){ArchiveBackup.restore(catalog,source.archive,plan,in);}}
+                else catalog.applyPlan(plan,false);return plan;
+            },done->{manage();notice(done.added+" añadidas · "+done.updated+" actualizadas · "+done.skipped+" omitidas");})).show();
+        });
+    }
     @Override protected void onActivityResult(int request,int result,Intent intent){
         super.onActivityResult(request,result,intent);
         IntentResult scanned=IntentIntegrator.parseActivityResult(request,result,intent);
@@ -278,21 +386,20 @@ public class MainActivity extends Activity {
         Uri uri=intent.getData();if(uri==null)return;
         if(request==PICK&&draft!=null){addPhotoUri(uri,null);return;}
         if(request==IMPORT){
-            task("Leyendo respaldo…",()->{
-                String raw;try(InputStream in=getContentResolver().openInputStream(uri)){raw=Catalog.read(in);}
-                String clean=raw.replaceFirst("^\uFEFF","").trim();
-                return clean.startsWith("{")?Catalog.checked(new JSONObject(clean)):Catalog.fromCsv(raw);
-            },incoming->{
-                int count=incoming.optJSONArray("items").length();new AlertDialog.Builder(this).setTitle("Importar "+count+" registros").setMessage("Se combinará con el catálogo. Los UUID existentes no se sobrescribirán.").setNegativeButton("Cancelar",null).setPositiveButton("Importar",(a,b)->task("Importando…",()->catalog.merge(incoming),n->{manage();notice(n+" registros añadidos");})).show();
+            task("Leyendo archivo…",()->readImport(uri),source->{
+                if(source.csv!=null)mappingScreen(source,source.csv.defaults(),"Libros");
+                else previewImport(source,null,ImportPlanner.Mode.PRESERVE_COPIES,this::manage);
             });
-        }else if(request==EXPORT_JSON||request==EXPORT_CSV){
+        }else if(request==EXPORT_JSON||request==EXPORT_CSV||request==EXPORT_CSV_DATA||request==EXPORT_ZIP||request==EXPORT_KATALOG){
             task("Exportando respaldo…",()->{
                 try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
                     if(out==null)throw new IOException("No se pudo abrir destino");
-                    Writer writer=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8));
-                    if(request==EXPORT_JSON)catalog.writeJson(writer);else catalog.writeCsv(writer);
-                }
-                return true;
+                    if(request==EXPORT_ZIP||request==EXPORT_KATALOG)ArchiveBackup.write(catalog,out);
+                    else{
+                        Writer writer=new BufferedWriter(new OutputStreamWriter(out,StandardCharsets.UTF_8));
+                        if(request==EXPORT_JSON)catalog.writeJson(writer);else catalog.writeCsv(writer,request!=EXPORT_CSV_DATA);
+                    }
+                }return true;
             },ok->notice("Respaldo exportado"));
         }
     }
@@ -318,5 +425,5 @@ public class MainActivity extends Activity {
         for(String k:series.keySet()){TreeSet<Integer> owned=series.get(k);Integer total=totals.get(k);label(p,k,16,text,true);if(total==null)label(p,owned.size()+" tomos registrados",14,muted,false);else{int n=owned.headSet(total,true).size();label(p,n+" de "+total+" tomos",14,green,true);if(total<=500){ArrayList<String> missing=new ArrayList<>();for(int i=1;i<=total;i++)if(!owned.contains(i))missing.add(String.valueOf(i));label(p,missing.isEmpty()?"Completa":"Faltantes: "+String.join(", ",missing),14,muted,false);}}gap(p,12);}
     }
     private void addMoney(Map<String,Double> m,String k,String value){try{double n=Double.parseDouble(value);if(Double.isFinite(n)&&n>=0)m.merge(k,n,Double::sum);}catch(Exception ignored){}}
-    @Override public void onBackPressed(){if(screen.equals("editor"))confirmBack();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }

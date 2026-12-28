@@ -1,5 +1,13 @@
 # Registro de cambios
 
+## 0.3.0 (desarrollo)
+- Respaldo portable ZIP y .katalog con manifiesto, fotografías independientes y verificación SHA-256.
+- Importación transaccional con revisión de registros, asociación de columnas, categoría predeterminada y validación de filas.
+- Tres estrategias de coincidencias: omitir, mantener UUID distintos y actualizar fichas por UUID.
+- CSV con fotos o solo datos, compatibilidad con respaldos de versiones anteriores.
+- Workflow de APK firmado con clave privada configurada por el propietario, instrucciones y formato documentado.
+- Pruebas de mapeo CSV, duplicados y restauración ZIP incluyendo corrupción.
+
 ## 0.2.0 (desarrollo)
 - Base SQLite y migración transaccional del catálogo 0.1.0, conservando el original.
 - Fotografías separadas del catálogo, identificadas por contenido, miniaturas de disco, vista ampliada, selección de portada y limpieza de fotos sin uso.
