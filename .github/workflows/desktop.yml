@@ -1,0 +1,48 @@
+name: Desktop build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux-x64
+          - os: windows-latest
+            label: Windows-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile and test desktop
+        run: gradle -p desktop --no-daemon clean test jar
+      - name: Create portable application image
+        run: jpackage --type app-image --name Katalog --app-version 0.8.0 --input desktop/build/libs --main-jar KatalogDesktop-0.8.0.jar --main-class com.vanlinux.katalog.DesktopApp --dest desktop/package
+      - name: Pack Linux preserving permissions
+        if: runner.os == 'Linux'
+        run: tar -czf Katalog-0.8.0-Linux-x64.tar.gz -C desktop/package Katalog
+      - name: Pack Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path desktop/package/Katalog -DestinationPath Katalog-0.8.0-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Katalog-0.8.0-${{ matrix.label }}
+          path: Katalog-0.8.0-${{ matrix.label }}.*
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: Katalog-0.8.0-Desktop-JAR
+          path: desktop/build/libs/KatalogDesktop-0.8.0.jar

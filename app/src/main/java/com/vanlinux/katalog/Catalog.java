@@ -15,12 +15,14 @@ final class Catalog {
     final CatalogDb helper;
     final SQLiteDatabase db;
     final PhotoStore photos;
+    final String device;
     JSONObject data;
     boolean migrated;
     Catalog(Context context) throws Exception {
         photos=new PhotoStore(context);
         helper=new CatalogDb(context);
         db=helper.getWritableDatabase();
+        String stored=CatalogDb.metadata(db,"syncDevice");device=stored==null?UUID.randomUUID().toString():stored;if(stored==null)CatalogDb.putMetadata(db,"syncDevice",device);
         if(!CatalogDb.initialized(db)){
             // Mark migration only after all records/categories and image references commit.
             // The old AtomicFile is deliberately kept intact.
@@ -38,7 +40,7 @@ final class Catalog {
                 CatalogDb.putRules(db,FieldRules.rules(source));CatalogDb.markInitialized(db);db.setTransactionSuccessful();
             }finally{db.endTransaction();}
         }
-        data=checked(CatalogDb.load(db));
+        refresh();
     }
     private JSONObject localize(JSONObject portable)throws Exception{return localize(portable,null);}
     private JSONObject localize(JSONObject portable,Set<String> created)throws Exception{
@@ -46,7 +48,20 @@ final class Catalog {
         for(int i=0;i<incoming.length();i++)refs.put(photos.importBase64(incoming.getString(i),created));
         return item.put("photos",refs);
     }
-    private void refresh() throws JSONException{data=checked(CatalogDb.load(db));}
+    private void refresh() throws Exception{
+        JSONObject next=checked(CatalogDb.load(db));SyncEngine.reconcile(next,device);CatalogDb.putMetadata(db,"sync",next.getJSONObject("sync").toString());data=next;
+    }
+    void applySync(JSONObject merged,String base)throws Exception{
+        if(!data.toString().equals(base))throw new IOException("El catálogo cambió. Revisa la sincronización de nuevo.");
+        checked(merged);SyncEngine.validate(merged);
+        for(String id:PortableArchive.references(merged))if(!photos.exists(id))throw new IOException("Falta una fotografía");
+        db.beginTransaction();try{
+            JSONObject categories=merged.getJSONObject("categories");Iterator<String> k=categories.keys();while(k.hasNext()){String cat=k.next();CatalogDb.putCategory(db,cat,categories.getJSONArray(cat));}
+            CatalogDb.putRules(db,FieldRules.rules(merged));db.delete("records",null,null);
+            JSONArray items=merged.getJSONArray("items");for(int i=0;i<items.length();i++)CatalogDb.putRecord(db,items.getJSONObject(i));
+            CatalogDb.putMetadata(db,"sync",merged.getJSONObject("sync").toString());db.setTransactionSuccessful();
+        }finally{db.endTransaction();}refresh();
+    }
     int cleanupPhotos(){
         Set<String> ids=new HashSet<>();for(JSONObject o:list()){JSONArray a=o.optJSONArray("photos");for(int i=0;i<a.length();i++)ids.add(a.optString(i));}
         return photos.clean(ids);

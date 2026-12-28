@@ -1,5 +1,9 @@
 # Registro de cambios
  
+## 0.8.0
+
+- Katalog Desktop para Linux y Windows: inventario, fichas, filtros, editor, carátulas y CSV; sincronización bidireccional por archivos .katalog, revisión de conflictos y borrados explícitos con relojes vectoriales. Compilaciones portables x64 y JAR. Sincronización manual, no en segundo plano.
+ 
 ## 0.7.0
 
 - Bloqueo local opcional por PIN y biometría fuerte, espera progresiva persistente, protección de pantalla y comprobación manual de actualizaciones. Workflow de distribución firmada con comprobación SHA-256 y publicación opcional a GitHub Releases. Sin cambios de esquema de datos.

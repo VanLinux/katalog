@@ -2,9 +2,11 @@
 
 Catálogo personal universal para Android, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 0.7.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 0.8.0 — desarrollo, no estable.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Primera aplicación de escritorio Java Swing (Linux y Windows x64), catálogo local, edición de datos y carátulas, búsqueda y filtros, exportación de inventario CSV y paquetes .katalog.
+- Sincronización manual bidireccional por archivo .katalog con revisiones por dispositivo y ficha, resolución explícita de conflictos, conservación de ambos ejemplares y marcadores de borrado. No requiere registro, red local ni nube. Los respaldos anteriores siguen siendo importables.
 - Protección opcional mediante PIN local de 6–12 dígitos, biometría fuerte de Android, bloqueo manual y después de salir, espera progresiva tras errores y protección de pantalla. No cifra la base SQLite ni los respaldos.
 - Comprobación manual de versiones en GitHub Releases y compilaciones de prueba en Actions. Flujo de firma permanente del propietario con verificación de APK, huella de certificado, SHA-256 y publicación opcional como pre-release.
 - Filtros combinados: categorías y estados múltiples, autor, género, etiquetas, ubicación, campos personalizados, año, fecha y precio de adquisición (por moneda), portada y lectura. Búsqueda sin distinguir acentos, términos en cualquier orden y equivalencias ISBN.

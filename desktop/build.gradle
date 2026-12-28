@@ -1,0 +1,17 @@
+plugins { id 'java'; id 'application' }
+repositories { mavenCentral() }
+version = '0.8.0'
+java { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+sourceSets.main.java.srcDir '../shared/src/main/java'
+dependencies {
+    implementation 'org.json:json:20240303'
+    testImplementation 'junit:junit:4.13.2'
+}
+application { mainClass = 'com.vanlinux.katalog.DesktopApp' }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar {
+    archiveFileName = 'KatalogDesktop-0.8.0.jar'
+    manifest { attributes('Main-Class': application.mainClass.get()) }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from { configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) } }
+}

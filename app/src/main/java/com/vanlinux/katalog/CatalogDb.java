@@ -24,6 +24,10 @@ final class CatalogDb extends SQLiteOpenHelper {
     static void markInitialized(SQLiteDatabase db){
         ContentValues v=new ContentValues();v.put("key","initialized");v.put("value","1");db.insertOrThrow("metadata",null,v);
     }
+    static String metadata(SQLiteDatabase db,String key){
+        try(Cursor c=db.rawQuery("SELECT value FROM metadata WHERE key=?",new String[]{key})){return c.moveToFirst()?c.getString(0):null;}
+    }
+    static void putMetadata(SQLiteDatabase db,String key,String value){ContentValues v=new ContentValues();v.put("key",key);v.put("value",value);db.insertWithOnConflict("metadata",null,v,SQLiteDatabase.CONFLICT_REPLACE);}
     static void putRules(SQLiteDatabase db, JSONObject rules){
         ContentValues v=new ContentValues();v.put("key","categoryRules");v.put("value",rules.toString());db.insertWithOnConflict("metadata",null,v,SQLiteDatabase.CONFLICT_REPLACE);
     }
@@ -46,6 +50,6 @@ final class CatalogDb extends SQLiteOpenHelper {
             while(c.moveToNext()){JSONObject o=new JSONObject().put("id",c.getString(0)).put("category",c.getString(1)).put("fields",new JSONObject(c.getString(2))).put("updatedAt",c.getLong(3)).put("photos",new JSONArray());items.put(o);byId.put(c.getString(0),o);}
         }
         try(Cursor c=db.rawQuery("SELECT record_id,photo_id FROM record_photos ORDER BY record_id,position",null)){while(c.moveToNext())byId.get(c.getString(0)).getJSONArray("photos").put(c.getString(1));}
-        JSONObject out=new JSONObject().put("schema",1).put("categories",cats).put("items",items);try(Cursor c=db.rawQuery("SELECT value FROM metadata WHERE key='categoryRules'",null)){if(c.moveToFirst())out.put("categoryRules",new JSONObject(c.getString(0)));}return out;
+        JSONObject out=new JSONObject().put("schema",1).put("categories",cats).put("items",items);try(Cursor c=db.rawQuery("SELECT value FROM metadata WHERE key='categoryRules'",null)){if(c.moveToFirst())out.put("categoryRules",new JSONObject(c.getString(0)));}String sync=metadata(db,"sync");if(sync!=null)out.put("sync",new JSONObject(sync));return out;
     }
 }

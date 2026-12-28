@@ -22,7 +22,7 @@ import java.io.*;
 import java.util.*;
 
 public class MainActivity extends androidx.fragment.app.FragmentActivity {
-    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40;
+    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40, SYNC_IMPORT=41;
     private Catalog catalog;
     private AppLock appLock;
     private Dialog lockDialog;
@@ -435,7 +435,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
     }
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
-    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.7.0";}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "0.8.0";}}
     private void updateCheck(){
         task("Consultando GitHub…",()->UpdateChecker.check(version()),r->{
             screen="updates";base();heading("Actualizaciones","Versión instalada: "+r.installed,this::manage);LinearLayout p=scrolling();boolean newer=false;
@@ -455,6 +455,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);action(p,cat+" · "+f.length()+" campos",false,()->fieldSettings(cat));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
         action(p,"Importar colección",true,this::importFile);
+        pair(p,"Exportar para sincronizar",()->exportFile(EXPORT_KATALOG),"Sincronizar archivo",this::syncFile);
         action(p,"Respaldo completo .katalog",false,()->exportFile(EXPORT_KATALOG));
         action(p,"Respaldo completo ZIP",false,()->exportFile(EXPORT_ZIP));
         action(p,"Exportar JSON completo",false,()->exportFile(EXPORT_JSON));
@@ -463,7 +464,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 0.7.0  ·  Desarrollo",13,muted,false);
+        label(p,"Katalog 0.8.0  ·  Desarrollo",13,muted,false);
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
@@ -519,6 +520,34 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
             case "URL":e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);break;
             case "Sí / No":case "Lista":List<String> options=new ArrayList<>();if(!r.optBoolean("required"))options.add("— Sin valor —");if(r.optString("type").equals("Sí / No"))options.addAll(Arrays.asList("Sí","No"));else{JSONArray a=r.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)options.add(a.optString(i));}e.setFocusable(false);e.setOnClickListener(v->choose("Elegir opción",options,s->e.setText(s.equals("— Sin valor —")?"":s)));break;
         }
+    }
+    private void syncFile(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,SYNC_IMPORT);
+    }
+    private static final class SyncSource{
+        PortableArchive.Manifest manifest;SyncEngine.Plan plan;Uri uri;
+    }
+    private void reviewSync(SyncSource source,Map<String,SyncEngine.Choice> choices){
+        screen="sync";base();heading("Sincronizar","Intercambio local · revisión antes de aplicar",this::manage);LinearLayout p=scrolling();
+        SyncEngine.Plan plan=source.plan;label(p,plan.additions+" nuevas · "+plan.updates+" actualizadas · "+plan.deletions+" eliminadas",17,green,true);
+        label(p,plan.unchanged+" sin cambios · "+plan.conflicts.size()+" conflictos",14,muted,false);gap(p,10);
+        label(p,"Las fichas ausentes de un archivo no se eliminan. Los borrados explícitos sincronizados se muestran en el resumen. Las definiciones de campos locales prevalecen si difieren.",14,muted,false);gap(p,12);
+        for(SyncEngine.Conflict conflict:plan.conflicts){
+            label(p,conflict.title(),18,text,true);String status=choices.containsKey(conflict.id)?choices.get(conflict.id).name():"Pendiente";
+            String l=conflict.local==null?"Eliminada":conflict.local.optJSONObject("fields").toString(),r=conflict.remote==null?"Eliminada":conflict.remote.optJSONObject("fields").toString();
+            label(p,"Local: "+(conflict.local==null?"Eliminada":Catalog.title(conflict.local))+" · Externo: "+(conflict.remote==null?"Eliminada":Catalog.title(conflict.remote)),13,muted,false);
+            action(p,"Revisar conflicto · "+status,false,()->{String[] labels=conflict.canBoth()?new String[]{"Conservar local","Usar externa","Conservar ambas como fichas distintas"}:new String[]{"Conservar local","Usar externa"};secureDialog().setTitle(conflict.title()).setMessage("LOCAL:\n"+l+"\n\nEXTERNA:\n"+r).setNegativeButton("Cancelar",null).setNeutralButton(labels[0],(a,b)->{choices.put(conflict.id,SyncEngine.Choice.LOCAL);reviewSync(source,choices);}).setPositiveButton(labels[1],(a,b)->{choices.put(conflict.id,SyncEngine.Choice.REMOTE);reviewSync(source,choices);}).show();});
+            if(conflict.canBoth())action(p,"Conservar ambas",false,()->{choices.put(conflict.id,SyncEngine.Choice.BOTH);reviewSync(source,choices);});
+        }
+        gap(root,8);action(root,"Aplicar sincronización",true,()->{
+            if(choices.size()!=plan.conflicts.size()){notice("Resuelve todos los conflictos");return;}
+            secureDialog().setTitle("Confirmar sincronización").setMessage("Se aplicarán los cambios y borrados revisados. Se recomienda conservar un respaldo previo.").setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(a,b)->task("Verificando y sincronizando…",()->{
+                JSONObject merged=plan.resolve(choices,catalog.device);Set<String> needed=PortableArchive.references(merged),created=new HashSet<>();boolean success=false;
+                try{try(InputStream in=getContentResolver().openInputStream(source.uri)){PortableArchive.read(in,source.manifest,(id,bytes)->{if(needed.contains(id))catalog.photos.store(bytes,created);});}
+                    catalog.applySync(merged,plan.base);success=true;return merged.getJSONArray("items").length();
+                }finally{if(!success)catalog.discardCreated(created);}
+            },count->{manage();notice("Sincronización completa · "+count+" fichas");})).show();
+        });
     }
     private void importFile(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,IMPORT);}
     private void exportFile(int req){
@@ -641,7 +670,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(result!=RESULT_OK||intent==null)return;
         Uri uri=intent.getData();if(uri==null)return;
         if(request==PICK&&draft!=null){addPhotoUri(uri,null);return;}
-        if(request==IMPORT){
+        if(request==SYNC_IMPORT){
+            task("Preparando sincronización…",()->{SyncSource source=new SyncSource();source.uri=uri;try(InputStream in=getContentResolver().openInputStream(uri)){source.manifest=PortableArchive.inspect(in);}
+                if(!source.manifest.catalog.has("sync"))throw new IOException("Este respaldo no tiene revisiones. Usa Importar colección para archivos anteriores a 0.8.0.");
+                source.plan=SyncEngine.plan(catalog.data,source.manifest.catalog);return source;
+            },source->reviewSync(source,new LinkedHashMap<>()));
+        }else if(request==IMPORT){
             task("Leyendo archivo…",()->readImport(uri),source->{
                 if(source.csv!=null)mappingScreen(source,source.csv.defaults(),"Libros");
                 else previewImport(source,null,ImportPlanner.Mode.PRESERVE_COPIES,this::manage);
@@ -770,5 +804,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,8);label(p,"Series y tomos",20,text,true);gap(p,8);if(a.series.isEmpty())label(p,"Añade serie, número y total en las fichas.",14,muted,false);
         for(CollectorTools.Series s:a.series){label(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition),16,text,true);label(p,s.summary(),14,muted,false);gap(p,9);}
     }
-    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("security")||screen.equals("updates")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("security")||screen.equals("updates")||screen.equals("sync")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }
