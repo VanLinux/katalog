@@ -1,5 +1,12 @@
 # Registro de cambios
  
+## 1.1.0
+
+- Intercambio CSV Goodreads en Android y escritorio, con comparación por ID/ISBN, importación revisada, actualización opcional de lectura y exportación incremental a partir del CSV reciente de Goodreads. No usa APIs privadas ni credenciales.
+- Tipo Libros digitales y creación de tipos a partir de plantillas, campos tipados y predeterminados; editor de tipo en escritorio. Referencias a archivos locales, enlace digital, vínculos entre ejemplares y seguimiento de lectura.
+- Búsqueda de metadatos y carátulas Open Library/Google Books en escritorio; conserva escáner Android.
+- Sin cambios destructivos en el esquema de datos ni en la identidad de los instaladores. Actualiza todos los dispositivos antes de sincronizar campos de tipos nuevos.
+
 ## 1.0.1
 
 - Paquete RPM x86_64 para Fedora, actualizable mediante DNF con nombre fijo `katalog-vanlinux`.

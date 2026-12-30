@@ -22,7 +22,7 @@ final class CatalogFilter {
     static boolean cover(JSONObject o){JSONArray a=o.optJSONArray("photos");return a!=null&&a.length()>0;}
     static String reading(JSONObject o){
         if(!CollectorTools.readable(o))return "No aplica";
-        String p=Catalog.field(o,CollectorTools.PROGRESS);try{int n=Integer.parseInt(p);if(n>=0&&n<=100)return n==100?"Terminado":n==0?"Pendiente":"En progreso";}catch(Exception ignored){}
+        if("Abandonado".equals(Catalog.field(o,"Estado de lectura")))return "Abandonado";String p=Catalog.field(o,CollectorTools.PROGRESS);try{int n=Integer.parseInt(p);if(n>=0&&n<=100)return n==100?"Terminado":n==0?"Pendiente":"En progreso";}catch(Exception ignored){}
         String s=norm(Catalog.field(o,"Estado de lectura"));if(Arrays.asList("terminado","leido","completado").contains(s))return "Terminado";if(Arrays.asList("en progreso","leyendo","en lectura").contains(s))return "En progreso";return "Pendiente";
     }
     static boolean search(JSONObject o,String query){

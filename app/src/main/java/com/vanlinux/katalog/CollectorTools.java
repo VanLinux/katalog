@@ -38,7 +38,7 @@ final class CollectorTools {
         int p=Integer.parseInt(value);if(p<0||p>100)throw new IOException("El progreso debe estar entre 0 y 100");
         item.getJSONObject("fields").put(PROGRESS,String.valueOf(p)).put("Estado de lectura",p==0?"Pendiente":p==100?"Terminado":"En progreso");
     }
-    static boolean readable(JSONObject o){return Arrays.asList("Libros","Cómics","Mangas","Revistas").contains(o.optString("category"));}
+    static boolean readable(JSONObject o){return CollectionTypes.readable(o);}
     static int positive(String s){try{int n=Integer.parseInt(s.trim());return n>0&&n<=10000?n:0;}catch(Exception e){return 0;}}
     static final class Series{
         final String name, category, edition;final List<JSONObject> items=new ArrayList<>();final SortedSet<Integer> owned=new TreeSet<>();int total;

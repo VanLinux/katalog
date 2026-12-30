@@ -33,7 +33,7 @@ final class MetadataSearch {
             if(key.trim().isEmpty())throw new IOException("Google Books requiere una clave API del proyecto");
             url="https://www.googleapis.com/books/v1/volumes?q="+encode(query)+"&maxResults=12&printType=books&key="+encode(key.trim());
         }else if(MUSIC.equals(provider)){
-            String barcode=Catalog.normalizedCode(code);if(!barcode.isEmpty()&&!barcode.matches("[0-9]{6,14}"))throw new IOException("Escribe un código de barras numérico");
+            String barcode=CollectionTypes.normalizedCode(code);if(!barcode.isEmpty()&&!barcode.matches("[0-9]{6,14}"))throw new IOException("Escribe un código de barras numérico");
             String query=barcode.isEmpty()?"release:"+phrase(title)+(author.isEmpty()?"":" AND artist:"+phrase(author)):"barcode:"+barcode;
             url="https://musicbrainz.org/ws/2/release/?query="+encode(query)+"&fmt=json&limit=12";
             throttle();
@@ -43,7 +43,7 @@ final class MetadataSearch {
         if(OL.equals(provider))return openLibrary(json);if(GOOGLE.equals(provider))return google(json);return musicbrainz(json);
     }
     private static long lastMusic;
-    private static synchronized void throttle()throws InterruptedException{long now=android.os.SystemClock.elapsedRealtime(),wait=1100-(now-lastMusic);if(wait>0)Thread.sleep(wait);lastMusic=android.os.SystemClock.elapsedRealtime();}
+    private static synchronized void throttle()throws InterruptedException{long now=System.nanoTime()/1000000L,wait=1100-(now-lastMusic);if(wait>0)Thread.sleep(wait);lastMusic=System.nanoTime()/1000000L;}
     static List<Result> openLibrary(JSONObject root){
         List<Result> out=new ArrayList<>();JSONArray docs=root.optJSONArray("docs");
         for(int i=0;docs!=null&&i<docs.length()&&out.size()<12;i++){
@@ -77,7 +77,7 @@ final class MetadataSearch {
             if(r.fields.containsKey("Título"))out.add(r);
         }return out;
     }
-    private static void isbn(Result r,JSONArray ids){for(int i=0;ids!=null&&i<ids.length();i++){String s=Catalog.normalizedCode(ids.optString(i)),canonical=Isbn.canonical(s);if(canonical==null)continue;if(s.length()==10)r.put("ISBN-10",s);r.put("ISBN-13",canonical);r.put(CODE,canonical);break;}}
+    private static void isbn(Result r,JSONArray ids){for(int i=0;ids!=null&&i<ids.length();i++){String s=CollectionTypes.normalizedCode(ids.optString(i)),canonical=Isbn.canonical(s);if(canonical==null)continue;if(s.length()==10)r.put("ISBN-10",s);r.put("ISBN-13",canonical);r.put(CODE,canonical);break;}}
     private static String year(String s){return s.matches("[0-9]{4}.*")?s.substring(0,4):"";}
     private static String first(JSONArray a){return a==null?"":a.optString(0);}
     private static String join(JSONArray a){List<String> vals=new ArrayList<>();for(int i=0;a!=null&&i<a.length();i++){String s=a.optString(i);if(!s.isEmpty())vals.add(s);}return String.join(", ",vals);}
@@ -88,20 +88,20 @@ final class MetadataSearch {
         if(image)return domain(h,"openlibrary.org")||domain(h,"archive.org")||domain(h,"coverartarchive.org")||domain(h,"google.com")||domain(h,"googleusercontent.com")||domain(h,"gstatic.com");
         return h.equals("openlibrary.org")||h.equals("www.googleapis.com")||h.equals("musicbrainz.org");
     }
-    static byte[] cover(Result r)throws Exception{if(r.cover.isEmpty())throw new IOException("No se ofrece carátula");return request(r.cover,PhotoStore.MAX_IMAGE,true);}
+    static byte[] cover(Result r)throws Exception{if(r.cover.isEmpty())throw new IOException("No se ofrece carátula");return request(r.cover,PortableArchive.MAX_IMAGE,true);}
     private static byte[] request(String address,int max,boolean image)throws Exception{
         URL url=new URL(address);
         for(int redirects=0;redirects<=3;redirects++){
             if(!allowed(url,image))throw new IOException("Dirección HTTPS no autorizada");
             HttpURLConnection c=(HttpURLConnection)url.openConnection();
-            try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog-Android/1.0.1 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept",image?"image/*":"application/json");
+            try{c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);c.setRequestProperty("User-Agent","Katalog/1.1.0 (https://github.com/VanLinux/katalog)");c.setRequestProperty("Accept",image?"image/*":"application/json");
                 int status=c.getResponseCode();
                 if(status>=300&&status<400&&image){String loc=c.getHeaderField("Location");if(loc==null)throw new IOException("Redirección inválida");url=new URL(url,loc);continue;}
                 if(status==429||status==503)throw new IOException("Servicio ocupado; espera un momento antes de reintentar");
                 if(status==401||status==403)throw new IOException("Acceso rechazado; revisa la clave o los permisos del servicio");
                 if(status==404&&image)throw new IOException("No hay carátula disponible para esta edición");
                 if(status!=200)throw new IOException("El proveedor respondió HTTP "+status);
-                try(InputStream in=c.getInputStream()){return PhotoStore.bytes(in,max);}
+                try(InputStream in=c.getInputStream()){return PortableArchive.bytes(in,max);}
             }finally{c.disconnect();}
         }throw new IOException("Demasiadas redirecciones");
     }

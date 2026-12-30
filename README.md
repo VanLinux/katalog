@@ -2,9 +2,11 @@
 
 Catálogo personal universal para Android, Linux y Windows, con una interfaz Gruvbox y funcionamiento local sin cuentas ni publicidad.
 
-**Versión 1.0.1 — distribución Linux ampliada.** Android 8.0 (API 26) o posterior; interfaz en español.
+**Versión 1.1.0 — tipos de objeto y Goodreads.** Android 8.0 (API 26) o posterior; interfaz en español.
 
 ## Funciones
+- Goodreads por CSV: importar con revisión, comparar ISBN/ID y exportar novedades por comparación; sin cuenta, credenciales ni API privada. [Guía](docs/goodreads.md).
+- Tipos de objeto personalizables con plantillas, campos tipados, valores predeterminados; libros digitales y vínculos entre ejemplares, seguimiento de lectura y referencias locales a archivos/URL.
 - Instaladores actualizables DEB (Ubuntu/Debian x64), RPM (Fedora x64), BIN autónomo (Linux x64 con glibc 2.35+) y MSI (Windows x64), identidad fija, datos fuera del directorio de instalación y comprobación de nuevas versiones estables. Android conserva applicationId y versionCode creciente; la distribución exige una clave permanente (ver [firma](docs/signing.md)). Descargas en [GitHub Releases](https://github.com/VanLinux/katalog/releases).
 - Sincronización por red local cifrada y autenticada entre Android y escritorio (ambos pueden ser anfitrión). Vinculación por QR/código privado, perfiles revocables, intercambio bidireccional, transferencia solo de fotos faltantes, revisión de borrados y conflictos, modo automático seguro cada dos minutos con el panel abierto. Consulta [red local](docs/lan-sync.md).
 - Primera aplicación de escritorio Java Swing (Linux y Windows x64), catálogo local, edición de datos y carátulas, búsqueda y filtros, exportación de inventario CSV y paquetes .katalog.
@@ -74,7 +76,7 @@ Almacenamiento local SQLite privado, con migración transaccional de la 0.1.0; i
 | 0.8.x | Aplicación de escritorio Ubuntu/Windows y sincronización opcional, sin cuentas obligatorias; conflictos y borrados gestionados. |
 | 0.9.x | Beta: sincronización local cifrada, perfiles vinculados, revisión de conflictos y borrados, pruebas multiplataforma y accesibilidad. |
 | 1.0.0 | Primera distribución: paquetes actualizables, verificación de firma permanente, pruebas de actualización de paquetes y conservación de datos; quedan pruebas físicas y auditoría externa. |
-
 | 1.0.1 | RPM para Fedora y BIN autónomo para Linux, con actualizaciones por formato. |
+| 1.1.0 | Goodreads por CSV, tipos personalizados, libros digitales, vínculos entre ejemplares y seguimiento de lectura. |
 
 La licencia se conserva en `LICENSE`.

@@ -22,7 +22,8 @@ import java.io.*;
 import java.util.*;
 
 public class MainActivity extends androidx.fragment.app.FragmentActivity {
-    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40, SYNC_IMPORT=41;
+    private static final int IMPORT=30, EXPORT_JSON=31, EXPORT_CSV=32, PICK=33, CAMERA=34, EXPORT_ZIP=35, EXPORT_KATALOG=36, EXPORT_CSV_DATA=37, REPORT_HTML=38, REPORT_METRICS=39, REPORT_INVENTORY=40, SYNC_IMPORT=41, GOODREADS_IMPORT=42, GOODREADS_EXPORT=43, DIGITAL_FILE=44;
+    private Goodreads.Export pendingGoodreadsExport;
     private Catalog catalog;
     private LanSync.Host lanHost;
     private SyncSource lanPending;
@@ -193,7 +194,10 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         JSONArray a=item.optJSONArray("photos");if(a!=null&&a.length()>0){Bitmap b=catalog.photos.preview(a.optString(0),true);if(b!=null){image.setImageBitmap(b);return image;}}
         image.setImageResource(android.R.drawable.ic_menu_gallery);image.setColorFilter(muted);image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);image.setContentDescription("Sin fotografía");return image;
     }
-    private void newItem(){choose("Tipo de objeto",catalog.categories(),s->{try{draft=Catalog.item(s);editor();}catch(Exception e){error(e);}});}
+    private void newItem(){List<String> choices=new ArrayList<>(catalog.categories());choices.add("+ Crear tipo de objeto");choose("Tipo de objeto",choices,s->{if(s.equals("+ Crear tipo de objeto")){newType(true);return;}try{draft=catalog.newItem(s);editor();}catch(Exception e){error(e);}});}
+    private void newType(boolean createItem){
+        askText("Nuevo tipo de objeto","Nombre de la categoría",name->{List<String> templates=new ArrayList<>();templates.add("En blanco");templates.addAll(catalog.categories());choose("Plantilla de campos",templates,source->{try{catalog.cloneCategory(name,source.equals("En blanco")?"":source);if(createItem){draft=catalog.newItem(name);editor();}else fieldSettings(name);}catch(Exception e){error(e);}});});
+    }
     private void open(JSONObject item){try{draft=Catalog.copy(item);editor();}catch(Exception e){error(e);}}
     private void editor(){
         screen="editor";base();inputs.clear();stateInput=null;
@@ -203,9 +207,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         action(body,"Buscar metadatos",true,this::metadata);
         JSONObject values=draft.optJSONObject("fields");LinkedHashSet<String> fields=new LinkedHashSet<>(Arrays.asList(Catalog.COMMON));
         JSONArray template=catalog.cats().optJSONArray(draft.optString("category"));for(int i=0;template!=null&&i<template.length();i++)fields.add(template.optString(i));
+        CollectionTypes.augmentFields(fields,draft.optString("category"));
         values.keys().forEachRemaining(fields::add);
-        for(String k:fields){if(CollectorTools.hidden(k))continue;if("Estado".equals(k)){label(body,k,13,muted,true);stateInput=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Catalog.STATES);stateInput.setAdapter(a);int pos=Arrays.asList(Catalog.STATES).indexOf(values.optString(k));stateInput.setSelection(Math.max(0,pos));stateInput.setBackground(shape(surface,10));body.addView(stateInput,new LinearLayout.LayoutParams(-1,d(48)));gap(body,10);continue;}
-            JSONObject rule=FieldRules.rule(catalog.data,draft.optString("category"),k);label(body,k.equals("Título")||rule.optBoolean("required")?k+" *":k,13,muted,true);gap(body,4);EditText edit=input(values.optString(k),k,k.equals("Notas"));typeInput(edit,rule);body.addView(edit);inputs.put(k,edit);gap(body,10);}
+        if(CollectionTypes.readable(draft))action(body,"Vincular ejemplar de la misma obra",false,this::linkDraft);
+        if(fields.contains(CollectionTypes.FILE))action(body,"Vincular archivo digital",false,this::pickDigitalFile);
+        for(String k:fields){if(CollectorTools.hidden(k)||k.equals(CollectionTypes.LINK))continue;if("Estado".equals(k)){label(body,k,13,muted,true);stateInput=new Spinner(this);ArrayAdapter<String> a=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,Catalog.STATES);stateInput.setAdapter(a);int pos=Arrays.asList(Catalog.STATES).indexOf(values.optString(k));stateInput.setSelection(Math.max(0,pos));stateInput.setBackground(shape(surface,10));body.addView(stateInput,new LinearLayout.LayoutParams(-1,d(48)));gap(body,10);continue;}
+            JSONObject rule=FieldRules.rule(catalog.data,draft.optString("category"),k);label(body,k.equals("Título")||rule.optBoolean("required")?k+" *":k,13,muted,true);gap(body,4);EditText edit=input(values.optString(k),k,k.equals("Notas"));typeInput(edit,rule);if(k.equals("Estado de lectura")&&CollectionTypes.readable(draft)){edit.setFocusable(false);edit.setOnClickListener(v->choose("Estado de lectura",Arrays.asList(CollectionTypes.READING),edit::setText));}body.addView(edit);inputs.put(k,edit);gap(body,10);}
         action(body,"+  Campo de esta ficha",false,()->{collect();askText("Nuevo campo","Nombre",name->{if(CollectorTools.hidden(name)||draft.optJSONObject("fields").has(name)||Arrays.asList(Catalog.COMMON).contains(name)){notice("Ese campo ya existe");return;}try{draft.optJSONObject("fields").put(name,"");editor();}catch(Exception e){error(e);}});});
         if(catalog.list().stream().anyMatch(o->o.optString("id").equals(draft.optString("id"))))action(body,"Eliminar registro",false,()->secureDialog().setTitle("Eliminar registro").setMessage("Se eliminará esta ficha y sus fotografías.").setNegativeButton("Cancelar",null).setPositiveButton("Eliminar",(a,b)->{try{catalog.delete(draft.optString("id"));home();}catch(Exception e){error(e);}}).show());
         gap(root,8);action(root,"Guardar registro",true,this::saveDraft);
@@ -444,7 +451,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         label(p,"No elimines ni reinstales la aplicación sin exportar primero un respaldo completo.",13,muted,false);
     }
     private void openWeb(String url){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(Exception e){error(e);}}
-    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.0.1";}}
+    private String version(){try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}catch(Exception e){return "1.1.0";}}
     private String installedSigner(){
         try{
             android.content.pm.PackageManager pm=getPackageManager();android.content.pm.Signature[] signatures;
@@ -470,7 +477,8 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     private void manage(){
         leaveLan();screen="manage";base();heading("Administrar","Categorías, respaldo y seguridad",this::home);LinearLayout p=scrolling();
         pair(p,"Seguridad",this::security,"Buscar actualizaciones",this::updateCheck);
-        action(p,"+  Crear categoría",true,()->askText("Categoría nueva","Nombre",s->{try{if(s.equals("Todas")||catalog.cats().has(s))throw new IOException("La categoría ya existe");catalog.category(s,null);manage();}catch(Exception e){error(e);}}));
+        action(p,"+  Crear tipo de objeto",true,()->newType(false));
+        action(p,"Goodreads · importar, comparar y exportar",false,this::goodreadsPanel);
         for(String cat:catalog.categories()){JSONArray f=catalog.cats().optJSONArray(cat);action(p,cat+" · "+f.length()+" campos",false,()->fieldSettings(cat));}
         gap(p,12);label(p,"Datos y respaldos",20,text,true);gap(p,8);
         action(p,"Importar colección",true,this::importFile);
@@ -484,7 +492,46 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,10);action(p,"Ver actualizaciones en GitHub",false,()->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://github.com/VanLinux/katalog/releases")));}catch(Exception e){error(e);}});
         label(p,"Almacenamiento de fotografías: "+String.format(Locale.ROOT,"%.1f MiB",catalog.photos.size()/1048576.0),14,muted,false);
         action(p,"Limpiar fotografías sin uso",false,()->secureDialog().setTitle("Liberar almacenamiento").setMessage("Solo se eliminarán archivos que no pertenezcan a registros guardados.").setNegativeButton("Cancelar",null).setPositiveButton("Limpiar",(a,b)->{int n=catalog.cleanupPhotos();manage();notice(n+" archivos sin uso eliminados");}).show());
-        label(p,"Katalog 1.0.1",13,muted,false);
+        label(p,"Katalog 1.1.0",13,muted,false);
+    }
+    private void goodreadsPanel(){
+        screen="goodreads";base();heading("Goodreads","Intercambio de CSV · sin cuenta vinculada",this::manage);LinearLayout p=scrolling();
+        label(p,"Descarga tu biblioteca de Goodreads para comparar, importar o exportar solo los libros que faltan allí. No se envían datos automáticamente.",14,muted,false);gap(p,8);
+        action(p,"Abrir importación / exportación de Goodreads",true,()->openWeb(Goodreads.URL));
+        action(p,"Comparar o importar CSV de Goodreads",false,()->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);startActivityForResult(i,GOODREADS_IMPORT);});
+        action(p,"Exportar todos los libros con ISBN",false,()->prepareGoodreads(catalog.list()));
+    }
+    private void prepareGoodreads(List<JSONObject> items){
+        Goodreads.Export out=Goodreads.export(items);
+        if(out.count==0){notice("No hay libros con ISBN válido para exportar.");return;}
+        secureDialog().setTitle("Exportar hacia Goodreads").setMessage(out.count+" libros · "+out.excluded+" sin ISBN · "+out.duplicates+" ejemplares repetidos o vinculados.\nEl archivo no se sube automáticamente.").setNegativeButton("Cancelar",null).setPositiveButton("Guardar CSV",(a,b)->{pendingGoodreadsExport=out;exportFile(GOODREADS_EXPORT);}).show();
+    }
+    private void reviewGoodreads(Goodreads.Comparison c){
+        final String previous=catalog.data.toString();screen="goodreads";base();heading("Comparación Goodreads",c.summary(),this::goodreadsPanel);LinearLayout p=scrolling();
+        action(p,"Exportar solo los que faltan en Goodreads",true,()->prepareGoodreads(c.localOnly));
+        action(p,"Importar nuevos y rellenar campos vacíos",false,()->applyGoodreads(c,previous,false));
+        action(p,"Importar y actualizar seguimiento de lectura",false,()->applyGoodreads(c,previous,true));
+        label(p,"Las coincidencias dudosas no se importan automáticamente. Los ejemplares no registrados como propios se marcan Sin confirmar o Deseado. No se elimina ninguna ficha.",13,muted,false);
+        int shown=0;label(p,"Solo en Goodreads",18,accent,true);for(JSONObject o:c.additions){if(shown++>=60)break;label(p,Catalog.title(o)+" · "+Catalog.field(o,"Autor / artista"),14,text,false);}
+        shown=0;label(p,"Por revisar",18,accent,true);for(JSONObject o:c.ambiguous){if(shown++>=60)break;label(p,Catalog.title(o)+" · "+Goodreads.isbn(o),14,text,false);}
+        shown=0;label(p,"Solo en Katalog",18,accent,true);for(JSONObject o:c.localOnly){if(shown++>=60)break;label(p,Catalog.title(o),14,text,false);}
+    }
+    private void applyGoodreads(Goodreads.Comparison c,String previous,boolean update){
+        secureDialog().setTitle("Confirmar importación").setMessage(c.summary()+"\n"+(update?"Se actualizarán los datos de lectura coincidentes; los demás campos solo se completan si están vacíos.":"Se agregarán libros nuevos y se completarán campos vacíos; no se reemplazarán tus datos.")+"\nLas carátulas se mantienen.").setNegativeButton("Cancelar",null).setPositiveButton("Aplicar",(a,b)->task("Importando Goodreads…",()->{List<JSONObject> changes=Goodreads.changes(c,update);catalog.applyGoodreads(changes,previous);return changes.size();},n->{goodreadsPanel();notice(n+" fichas guardadas");})).show();
+    }
+    private void linkDraft(){
+        collect();List<JSONObject> options=new ArrayList<>();List<String> labels=new ArrayList<>();labels.add("Sin vínculo");
+        for(JSONObject o:catalog.list())if(CollectionTypes.readable(o)&&!o.optString("id").equals(draft.optString("id"))){options.add(o);labels.add(Catalog.title(o)+" · "+o.optString("category")+" · "+Goodreads.isbn(o));}
+        secureDialog().setTitle("Ejemplar de la misma obra").setItems(labels.toArray(new String[0]),(dlg,i)->{try{draft.getJSONObject("fields").put(CollectionTypes.LINK,i==0?"":CollectionTypes.group(options.get(i-1)));editor();}catch(Exception e){error(e);}}).setNegativeButton("Cancelar",null).show();
+    }
+    private void pickDigitalFile(){collect();Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("*/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,DIGITAL_FILE);}
+    private void openDigital(String file){try{Uri uri=Uri.parse(file);if(!"content".equals(uri.getScheme())||getContentResolver().getPersistedUriPermissions().stream().noneMatch(p->p.isReadPermission()&&p.getUri().equals(uri)))throw new IOException("Vuelve a vincular el archivo en este dispositivo.");Intent i=new Intent(Intent.ACTION_VIEW);String mime=getContentResolver().getType(uri);i.setDataAndType(uri,mime==null?"application/octet-stream":mime);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(i);}catch(Exception e){error(e);}}
+    private void openSafeLink(String link){try{Uri uri=Uri.parse(link);if(!Arrays.asList("http","https").contains(uri.getScheme())||uri.getHost()==null)throw new IOException("Solo se permiten enlaces HTTP(S).");openWeb(link);}catch(Exception e){error(e);}}
+    private void readingDialog(JSONObject item){
+        LinearLayout p=col();p.setPadding(d(16),d(8),d(16),d(8));Spinner state=spinner(Arrays.asList(CollectionTypes.READING),CatalogFilter.reading(item));label(p,"Estado de lectura",14,muted,true);p.addView(state);
+        String[] fields={CollectionTypes.PROGRESS,CollectionTypes.PAGES,"Calificación",CollectionTypes.START,CollectionTypes.END,CollectionTypes.REVIEW};List<EditText> edits=new ArrayList<>();for(String k:fields){label(p,k+(k.equals("Calificación")?" (1–5)":" (opcional)"),13,muted,true);EditText e=input(Catalog.field(item,k),k,k.equals(CollectionTypes.REVIEW));p.addView(e);edits.add(e);}ScrollView scroll=new ScrollView(this);scroll.addView(p);
+        AlertDialog dlg=secureDialog().setTitle("Seguimiento de lectura").setView(scroll).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).create();
+        dlg.setOnShowListener(v->dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(b->{try{JSONObject n=Catalog.copy(item),f=n.getJSONObject("fields");String selected=state.getSelectedItem().toString();f.put("Estado de lectura",selected);for(int i=0;i<fields.length;i++)f.put(fields[i],value(edits.get(i)));String stars=f.optString("Calificación");if(!stars.isEmpty()&&!stars.matches("[1-5]"))throw new IOException("Calificación entre 1 y 5");if(selected.equals("Terminado"))f.put(CollectionTypes.PROGRESS,"100");else if(selected.equals("Pendiente"))f.put(CollectionTypes.PROGRESS,"0");CollectionTypes.validateReading(n);catalog.save(n);dlg.dismiss();detail(n);}catch(Exception e){error(e);}}));dlg.show();
     }
     private void detail(JSONObject item){
         screen="detail";draft=null;base();heading(Catalog.title(item),item.optString("category")+" · "+Catalog.field(item,"Estado"),this::home);LinearLayout p=scrolling();
@@ -492,10 +539,17 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         action(p,"Editar ficha",true,()->open(item));
         if(CollectorTools.borrowed(item))action(p,"Registrar devolución",true,()->secureDialog().setTitle("Confirmar devolución").setMessage(Catalog.title(item)).setNegativeButton("Cancelar",null).setPositiveButton("Devolver",(a,b)->change(item,n->CollectorTools.returned(n))).show());
         else if(CollectorTools.owned(item))action(p,"Registrar préstamo",false,()->twoInputs("Préstamo","Persona","","Devolución prevista (AAAA-MM-DD, opcional)","",(person,due)->change(item,n->CollectorTools.loan(n,person,due))));
-        if(CollectorTools.readable(item))action(p,"Actualizar lectura",false,()->askText("Progreso de lectura","0–100 %",s->change(item,n->CollectorTools.reading(n,s))));
+        if(CollectorTools.readable(item)){
+            action(p,"Actualizar lectura",false,()->readingDialog(item));
+            List<JSONObject> related=CollectionTypes.related(item,catalog.list());if(!related.isEmpty()){label(p,"Otros ejemplares de esta obra",15,accent,true);for(JSONObject o:related)action(p,Catalog.title(o)+" · "+o.optString("category"),false,()->detail(o));}
+        }
+        String localFile=Catalog.field(item,CollectionTypes.FILE),web=Catalog.field(item,CollectionTypes.EXTERNAL);
+        if(!localFile.isEmpty())action(p,"Abrir archivo digital",false,()->openDigital(localFile));
+        if(!web.isEmpty())action(p,"Abrir enlace digital",false,()->openSafeLink(web));
+        String gr=Goodreads.id(item);if(!gr.isEmpty())action(p,"Ver en Goodreads",false,()->openWeb("https://www.goodreads.com/book/show/"+gr));
         if(Arrays.asList("Deseado","Reservado").contains(Catalog.field(item,"Estado")))action(p,"Prioridad de adquisición",false,()->choose("Prioridad",Arrays.asList("Alta","Media","Baja"),s->change(item,n->n.getJSONObject("fields").put(CollectorTools.PRIORITY,s))));
         action(p,"Registrar valoración",false,()->twoInputs("Valoración","Importe",Catalog.field(item,"Valor estimado"),"Moneda (ISO)",Catalog.field(item,"Moneda").isEmpty()?"MXN":Catalog.field(item,"Moneda"),(v,m)->change(item,n->CollectorTools.valuation(n,v,m.toUpperCase(Locale.ROOT)))));
-        JSONObject f=item.optJSONObject("fields");Iterator<String> keys=f.keys();while(keys.hasNext()){String k=keys.next(),v=f.optString(k);if(!CollectorTools.hidden(k)&&!v.isEmpty()){label(p,k,12,muted,true);label(p,v,16,text,false);gap(p,8);}}
+        JSONObject f=item.optJSONObject("fields");Iterator<String> keys=f.keys();while(keys.hasNext()){String k=keys.next(),v=f.optString(k);if(!CollectorTools.hidden(k)&&!k.equals(CollectionTypes.LINK)&&!v.isEmpty()){label(p,k,12,muted,true);label(p,v,16,text,false);gap(p,8);}}
         for(String k:Arrays.asList(CollectorTools.LOANS,CollectorTools.VALUES)){try{JSONArray a=CollectorTools.history(item,k);if(a.length()==0)continue;label(p,k,20,accent,true);for(int i=a.length()-1;i>=0;i--){JSONObject h=a.getJSONObject(i);if(k.equals(CollectorTools.LOANS))label(p,h.optString("persona")+" · "+h.optString("inicio")+" → "+h.optString("devolución","En préstamo")+(h.optString("prevista").isEmpty()?"":" · prevista "+h.optString("prevista")),14,text,false);else label(p,h.optString("fecha")+" · "+h.optString("valor")+" "+h.optString("moneda"),14,text,false);gap(p,6);}}catch(Exception e){label(p,"No se pudo interpretar "+k,13,muted,false);}}
     }
     private interface ItemChange{void apply(JSONObject item)throws Exception;}
@@ -530,12 +584,12 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
     }
     private void moveField(String cat,int index,int direction){try{catalog.reorder(cat,index,direction);fieldSettings(cat);}catch(Exception e){error(e);}}
     private void ruleDialog(String cat,String field){
-        JSONObject old=FieldRules.rule(catalog.data,cat,field);LinearLayout p=col();p.setPadding(d(14),d(8),d(14),d(8));Spinner type=spinner(Arrays.asList(FieldRules.TYPES),old.optString("type","Texto"));p.addView(type);CheckBox req=new CheckBox(this);req.setText("Obligatorio");req.setTextColor(text);req.setChecked(old.optBoolean("required"));p.addView(req);List<String> opts=new ArrayList<>();JSONArray a=old.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)opts.add(a.optString(i));EditText values=input(String.join(", ",opts),"Opciones para Lista, separadas por comas",true);p.addView(values);
-        secureDialog().setTitle(field).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->{try{JSONObject rule=new JSONObject().put("type",type.getSelectedItem().toString()).put("required",req.isChecked());JSONArray ar=new JSONArray();for(String v:values.getText().toString().split(","))if(!v.trim().isEmpty())ar.put(v.trim());rule.put("options",ar);catalog.configure(cat,field,rule);fieldSettings(cat);}catch(Exception ex){error(ex);}}).show();
+        JSONObject old=FieldRules.rule(catalog.data,cat,field);LinearLayout p=col();p.setPadding(d(14),d(8),d(14),d(8));Spinner type=spinner(Arrays.asList(FieldRules.TYPES),old.optString("type","Texto"));p.addView(type);CheckBox req=new CheckBox(this);req.setText("Obligatorio");req.setTextColor(text);req.setChecked(old.optBoolean("required"));p.addView(req);List<String> opts=new ArrayList<>();JSONArray a=old.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)opts.add(a.optString(i));EditText values=input(String.join(", ",opts),"Opciones para Lista, separadas por comas",true);p.addView(values);EditText def=input(old.optString("default"),"Valor predeterminado (opcional)",false);p.addView(def);
+        secureDialog().setTitle(field).setView(p).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(x,y)->{try{JSONObject rule=new JSONObject().put("type",type.getSelectedItem().toString()).put("required",req.isChecked()).put("default",value(def));JSONArray ar=new JSONArray();for(String v:values.getText().toString().split(","))if(!v.trim().isEmpty())ar.put(v.trim());rule.put("options",ar);catalog.configure(cat,field,rule);fieldSettings(cat);}catch(Exception ex){error(ex);}}).show();
     }
     private void typeInput(EditText e,JSONObject r){
         switch(r.optString("type")){
-            case "Número":e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);break;
+            case "Calificación":case "Número":e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL|android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);break;
             case "Fecha ISO":e.setHint("AAAA-MM-DD");break;
             case "URL":e.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);break;
             case "Sí / No":case "Lista":List<String> options=new ArrayList<>();if(!r.optBoolean("required"))options.add("— Sin valor —");if(r.optString("type").equals("Sí / No"))options.addAll(Arrays.asList("Sí","No"));else{JSONArray a=r.optJSONArray("options");if(a!=null)for(int i=0;i<a.length();i++)options.add(a.optString(i));}e.setFocusable(false);e.setOnClickListener(v->choose("Elegir opción",options,s->e.setText(s.equals("— Sin valor —")?"":s)));break;
@@ -666,7 +720,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         i.addCategory(Intent.CATEGORY_OPENABLE);
         String date=new java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(new Date());
         String extension=req==REPORT_HTML?".html":req==EXPORT_KATALOG?".katalog":req==EXPORT_ZIP?".zip":req==EXPORT_JSON?".json":".csv";
-        String kind=req==REPORT_HTML?"reporte-":req==REPORT_METRICS?"indicadores-":req==REPORT_INVENTORY?"inventario-":"";
+        String kind=req==GOODREADS_EXPORT?"goodreads-":req==REPORT_HTML?"reporte-":req==REPORT_METRICS?"indicadores-":req==REPORT_INVENTORY?"inventario-":"";
         i.putExtra(Intent.EXTRA_TITLE,"katalog-"+kind+date+extension);
         startActivityForResult(i,req);
     }
@@ -779,6 +833,9 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         if(result!=RESULT_OK||intent==null)return;
         Uri uri=intent.getData();if(uri==null)return;
         if(request==PICK&&draft!=null){addPhotoUri(uri,null);return;}
+        if(request==DIGITAL_FILE&&draft!=null){try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);collect();draft.getJSONObject("fields").put(CollectionTypes.FILE,uri.toString());editor();}catch(Exception e){error(e);}return;}
+        if(request==GOODREADS_IMPORT){task("Comparando biblioteca…",()->{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("No se pudo abrir el CSV");return Goodreads.compare(catalog.list(),Goodreads.parse(Catalog.read(in)));}},this::reviewGoodreads);return;}
+        if(request==GOODREADS_EXPORT){Goodreads.Export export=pendingGoodreadsExport;pendingGoodreadsExport=null;if(export==null){notice("Vuelve a preparar la exportación");return;}task("Guardando CSV Goodreads…",()->{try(OutputStream out=getContentResolver().openOutputStream(uri,"wt")){if(out==null)throw new IOException("No se pudo abrir el destino");out.write(export.csv.getBytes(StandardCharsets.UTF_8));}return true;},ok->notice(export.count+" registros exportados. Importa el CSV en Goodreads."));return;}
         if(request==SYNC_IMPORT){
             task("Preparando sincronización…",()->{SyncSource source=new SyncSource();source.uri=uri;try(InputStream in=getContentResolver().openInputStream(uri)){source.manifest=PortableArchive.inspect(in);}
                 if(!source.manifest.catalog.has("sync"))throw new IOException("Este respaldo no tiene revisiones. Usa Importar colección para archivos anteriores a 0.8.0.");
@@ -857,7 +914,7 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         EditText minDate=filterInput(p,"Fecha desde",f.dateFrom,"AAAA-MM-DD"),maxDate=filterInput(p,"Fecha hasta",f.dateTo,"AAAA-MM-DD");
         EditText currency=filterInput(p,"Moneda de adquisición",f.currency,"Ej. MXN"),minPrice=filterInput(p,"Precio mínimo",f.priceFrom,"Ej. 100.00"),maxPrice=filterInput(p,"Precio máximo",f.priceTo,"Ej. 900.00");
         Spinner photo=filterSpinner(p,"Carátula",Arrays.asList(CatalogFilter.ALL,CatalogFilter.WITH,CatalogFilter.WITHOUT),f.photo);
-        Spinner reading=filterSpinner(p,"Lectura (libros, cómics, mangas, revistas)",Arrays.asList(CatalogFilter.ALL,"Pendiente","En progreso","Terminado"),f.reading);
+        Spinner reading=filterSpinner(p,"Lectura (libros, cómics, mangas, revistas)",Arrays.asList(CatalogFilter.ALL,"Pendiente","En progreso","Terminado","Abandonado"),f.reading);
         gap(root,8);pair(root,"Limpiar filtros",()->{advanced=new CatalogFilter();query="";home();},"Aplicar filtros",()->{
             f.author=value(author);f.genre=value(genre);f.tag=value(tag);f.location=value(location);f.yearFrom=value(minYear);f.yearTo=value(maxYear);f.field=field.getSelectedItemPosition()==0?"":field.getSelectedItem().toString();f.value=value(fieldValue);f.dateFrom=value(minDate);f.dateTo=value(maxDate);f.currency=value(currency).toUpperCase(Locale.ROOT);f.priceFrom=value(minPrice);f.priceTo=value(maxPrice);f.photo=photo.getSelectedItem().toString();f.reading=reading.getSelectedItem().toString();
             try{f.validate();advanced=f;home();}catch(Exception e){error(e);}
@@ -913,5 +970,5 @@ public class MainActivity extends androidx.fragment.app.FragmentActivity {
         gap(p,8);label(p,"Series y tomos",20,text,true);gap(p,8);if(a.series.isEmpty())label(p,"Añade serie, número y total en las fichas.",14,muted,false);
         for(CollectorTools.Series s:a.series){label(p,s.name+" · "+s.category+(s.edition.isEmpty()?"":" · "+s.edition),16,text,true);label(p,s.summary(),14,muted,false);gap(p,9);}
     }
-    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("lanhost")){lanPanel();return;}if(screen.equals("lan")){manage();return;}if(screen.equals("sync")&&lanPending!=null){cancelSync(lanPending);return;}if(screen.equals("security")||screen.equals("updates")||screen.equals("sync")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
+    @Override public void onBackPressed(){if(locked){finishAndRemoveTask();return;}if(screen.equals("lanhost")){lanPanel();return;}if(screen.equals("lan")){manage();return;}if(screen.equals("sync")&&lanPending!=null){cancelSync(lanPending);return;}if(screen.equals("security")||screen.equals("updates")||screen.equals("sync")||screen.equals("goodreads")||screen.equals("fieldSettings")){manage();return;}if(screen.equals("editor"))confirmBack();else if((screen.equals("mapping")||screen.equals("importPreview"))&&catalog!=null)manage();else if(!screen.equals("home")&&catalog!=null)home();else super.onBackPressed();}
 }

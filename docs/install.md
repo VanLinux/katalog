@@ -1,13 +1,13 @@
-# Katalog 1.0.1: instalación y actualizaciones
+# Katalog 1.1.0: instalación y actualizaciones
 
 Descarga desde [GitHub Releases](https://github.com/VanLinux/katalog/releases). El lanzamiento puede tener primero los instaladores de escritorio si el propietario todavía no ha configurado la firma Android. No instales una compilación debug como actualización de distribución.
 
 ## Linux (Ubuntu/Debian amd64)
 
-Cierra Katalog. Descarga el paquete `Katalog-1.0.1-Linux-amd64.deb` y, en el directorio de descarga, ejecuta:
+Cierra Katalog. Descarga el paquete `Katalog-1.1.0-Linux-amd64.deb` y, en el directorio de descarga, ejecuta:
 
 ```bash
-sudo apt install ./Katalog-1.0.1-Linux-amd64.deb
+sudo apt install ./Katalog-1.1.0-Linux-amd64.deb
 ```
 
 Aparecerá Katalog en el menú de aplicaciones. En futuras versiones sustituye el nombre del archivo por el nuevo y ejecuta el mismo comando. El nombre de paquete fijo es `katalog-vanlinux`, por lo que apt/dpkg actualizan los binarios sin desinstalar la aplicación. Katalog no guarda el catálogo en /opt: utiliza `$XDG_DATA_HOME/katalog-desktop` o `~/.local/share/katalog-desktop`. Si venías de un portable, la primera instalación lee ese mismo directorio; no necesitas quitar el portable, pero no abras ambos simultáneamente.
@@ -16,34 +16,34 @@ El portable tar.gz sigue disponible para equipos sin permisos de administrador; 
 
 ## Fedora y distribuciones compatibles con RPM (x86_64)
 
-Cierra Katalog y descarga `Katalog-1.0.1-Linux-x86_64.rpm`.
+Cierra Katalog y descarga `Katalog-1.1.0-Linux-x86_64.rpm`.
 
 ```bash
-sudo dnf install ./Katalog-1.0.1-Linux-x86_64.rpm
+sudo dnf install ./Katalog-1.1.0-Linux-x86_64.rpm
 ```
 
 Para actualizar, repite el comando con el RPM nuevo. DNF conserva la identidad de paquete `katalog-vanlinux` y resuelve las dependencias del sistema. El catálogo permanece en `$XDG_DATA_HOME/katalog-desktop` (por defecto `~/.local/share/katalog-desktop`). El RPM se prueba en Fedora; otras distribuciones RPM pueden necesitar dependencias equivalentes. Para sistemas Fedora con raíz inmutable, considera el BIN por usuario.
 
 ## Otras distribuciones Linux (instalador autónomo x86_64)
 
-Cierra Katalog y descarga `Katalog-1.0.1-Linux-x64.bin`.
+Cierra Katalog y descarga `Katalog-1.1.0-Linux-x64.bin`.
 
 ```bash
-chmod +x Katalog-1.0.1-Linux-x64.bin
-./Katalog-1.0.1-Linux-x64.bin
+chmod +x Katalog-1.1.0-Linux-x64.bin
+./Katalog-1.1.0-Linux-x64.bin
 ```
 
-También puedes ejecutarlo con `bash Katalog-1.0.1-Linux-x64.bin`. No utilices sudo. Incluye Java, valida el archivo interno y crea un lanzador de menú para tu usuario. Puedes comprobar el instalador con `--check`. En futuras versiones ejecuta el nuevo BIN: conserva los datos y reemplaza la versión activa sin desinstalar. Los archivos de programa están en `$XDG_DATA_HOME/katalog-app` (por defecto `~/.local/share/katalog-app`) y no en la carpeta del catálogo. Las versiones anteriores se conservan separadas.
+También puedes ejecutarlo con `bash Katalog-1.1.0-Linux-x64.bin`. No utilices sudo. Incluye Java, valida el archivo interno y crea un lanzador de menú para tu usuario. Puedes comprobar el instalador con `--check`. En futuras versiones ejecuta el nuevo BIN: conserva los datos y reemplaza la versión activa sin desinstalar. Los archivos de programa están en `$XDG_DATA_HOME/katalog-app` (por defecto `~/.local/share/katalog-app`) y no en la carpeta del catálogo. Las versiones anteriores se conservan separadas.
 
 Compatible con Linux x86_64 (Intel/AMD de 64 bits), glibc 2.35 o posterior y bibliotecas de escritorio X11/GTK y sonido habituales. No es universal para ARM o sistemas musl (p. ej. Alpine); en ellos utiliza el JAR con Java 17 o superior y un entorno gráfico compatible. El BIN no instala dependencias de la distribución ni necesita descargar Java. Evita instalar simultáneamente varios formatos para no confundir los lanzadores.
 
 ## Windows x64
 
-Descarga y ejecuta `Katalog-1.0.1-Windows-x64.msi`. Es una instalación por usuario; las siguientes versiones mantienen el mismo código MSI UpgradeCode. Cierra Katalog antes de actualizar. Los datos permanecen en `%LOCALAPPDATA%/katalog-desktop`. El portable ZIP también está disponible; no es necesario eliminar la carpeta previa. El MSI no tiene firma Authenticode; Windows puede mostrar una advertencia de origen. Descarga exclusivamente del Release oficial y verifica las sumas SHA-256.
+Descarga y ejecuta `Katalog-1.1.0-Windows-x64.msi`. Es una instalación por usuario; las siguientes versiones mantienen el mismo código MSI UpgradeCode. Cierra Katalog antes de actualizar. Los datos permanecen en `%LOCALAPPDATA%/katalog-desktop`. El portable ZIP también está disponible; no es necesario eliminar la carpeta previa. El MSI no tiene firma Authenticode; Windows puede mostrar una advertencia de origen. Descarga exclusivamente del Release oficial y verifica las sumas SHA-256.
 
 ## Android
 
-Descarga solo `Katalog-1.0.1-signed.apk` desde Releases (si aún no aparece, la distribución Android está pendiente de firma). Katalog conserva `com.vanlinux.katalog` y versionCode 11. Las futuras versiones aumentarán versionCode y se firmarán con la misma clave. Autoriza la instalación de APK desde la aplicación que utilizas para abrirlo, y Android realizará la actualización in situ; no desinstales en caso de error.
+Descarga solo `Katalog-1.1.0-signed.apk` desde Releases (si aún no aparece, la distribución Android está pendiente de firma). Katalog conserva `com.vanlinux.katalog` y versionCode 12. Las futuras versiones aumentarán versionCode y se firmarán con la misma clave. Autoriza la instalación de APK desde la aplicación que utilizas para abrirlo, y Android realizará la actualización in situ; no desinstales en caso de error.
 
 ### Una sola transición desde el APK de pruebas 0.9.0
 
@@ -54,6 +54,8 @@ Los APK debug de GitHub Actions anteriores se firmaron con claves generadas en l
 3. Intenta instalarlo sobre la app existente. Si Android indica firma incompatible, no hay actualización directa desde esa clave debug. Solo si ya verificaste el respaldo y tienes el APK firmado, retira la versión debug (la desinstalación borra sus datos privados), instala la estable y restaura desde Administrar → Sincronizar archivo. Este modo conserva revisiones y marcadores de borrado, además de fichas y fotos. Para un respaldo antiguo sin revisiones usa Importar colección.
 4. Comprueba el número de fichas, carátulas, campos personalizados y categorías antes de eliminar ninguna copia de respaldo. El PIN y las vinculaciones de red son locales y deben configurarse otra vez después de una reinstalación.
 5. Desde la primera versión firmada permanente, basta con abrir un APK más nuevo con la misma firma; no vuelvas a instalar APK debug.
+
+Actualiza todos los dispositivos antes de sincronizar las nuevas categorías y reglas de campos de 1.1.0.
 
 ## Búsqueda de actualizaciones
 

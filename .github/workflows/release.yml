@@ -1,6 +1,6 @@
 name: Official Katalog release
 on:
-  # Official release: Debian, Fedora RPM, self-extracting Linux BIN, Windows and Android.
+  # 1.1.0: Goodreads CSV and custom object types; publish all supported platforms.
   # The release must pass the native package and upgrade checks.
   # Future versions are published with workflow_dispatch.
   push:

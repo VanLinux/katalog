@@ -11,7 +11,7 @@ import java.util.*;
 final class Catalog {
     static final int MAX_BYTES = 64 * 1024 * 1024;
     static final String[] COMMON = {"Título","Autor / artista","Identificador (ISBN / ISSN / EAN / UPC)","Editorial / sello","Edición","Año","Idioma","Género","Serie","Número / tomo","Total de tomos","Estado","Conservación","Ubicación","Fecha de adquisición","Precio","Moneda","Valor estimado","Ejemplares","Lugar de compra","Etiquetas","Calificación","Estado de lectura","Prestado a","Fecha de préstamo","Notas"};
-    static final String[] STATES = {"En colección","Deseado","Reservado","Prestado","Vendido"};
+    static final String[] STATES = {"En colección","Deseado","Reservado","Prestado","Vendido","Sin confirmar"};
     final CatalogDb helper;
     final SQLiteDatabase db;
     final PhotoStore photos;
@@ -41,6 +41,7 @@ final class Catalog {
             }finally{db.endTransaction();}
         }
         refresh();
+        if(!cats().has(CollectionTypes.DIGITAL)){CatalogDb.putCategory(db,CollectionTypes.DIGITAL,CollectionTypes.digital());refresh();}
     }
     private JSONObject localize(JSONObject portable)throws Exception{return localize(portable,null);}
     private JSONObject localize(JSONObject portable,Set<String> created)throws Exception{
@@ -70,6 +71,7 @@ final class Catalog {
     static JSONObject initial() throws JSONException {
         JSONObject c = new JSONObject();
         c.put("Libros", array("ISBN-10","ISBN-13","Páginas","Encuadernación","Traductor"));
+        c.put(CollectionTypes.DIGITAL,CollectionTypes.digital());
         c.put("Cómics",array("Guionista","Dibujante","Universo","Variante de portada","Volumen"));
         c.put("Mangas",array("Mangaka","ISBN-13","Traductor","Volumen"));
         c.put("Revistas",array("ISSN","Periodicidad","Volumen","Fecha de publicación"));
@@ -108,6 +110,7 @@ final class Catalog {
     List<String> categories(){List<String> l=new ArrayList<>();cats().keys().forEachRemaining(l::add);return l;}
     void save(JSONObject item) throws Exception {
         if(title(item).trim().isEmpty()||!cats().has(item.getString("category")))throw new IOException("Registro inválido");
+        CollectionTypes.validateReading(item);
         String cat=item.getString("category");JSONObject rules=FieldRules.rules(data).optJSONObject(cat);
         if(rules!=null){Iterator<String> k=rules.keys();while(k.hasNext()){String name=k.next();FieldRules.validate(rules.getJSONObject(name),name,field(item,name));}}
         JSONArray a=item.getJSONArray("photos");if(a.length()>12)throw new IOException("Máximo: 12 fotos");
@@ -129,7 +132,26 @@ final class Catalog {
     void delete(String id)throws Exception{
         db.delete("records","id=?",new String[]{id});refresh();
     }
+    JSONObject newItem(String cat)throws Exception{
+        JSONObject o=item(cat),f=o.getJSONObject("fields"),rules=CollectionTypes.typeRules(data,cat);
+        Iterator<String> keys=rules.keys();while(keys.hasNext()){String k=keys.next(),v=FieldRules.defaultValue(data,cat,k);if(!v.isEmpty()&&f.optString(k).isEmpty())f.put(k,v);}
+        return o;
+    }
+    void cloneCategory(String name,String source)throws Exception{
+        CollectionTypes.validateName(name);if(cats().has(name))throw new IOException("La categoría ya existe");
+        JSONArray fields=CollectionTypes.templateFields(data,source);JSONObject rules=FieldRules.rules(data);
+        if(source!=null&&!source.isEmpty())rules.put(name,CollectionTypes.typeRules(data,source));
+        db.beginTransaction();try{CatalogDb.putCategory(db,name,fields);CatalogDb.putRules(db,rules);db.setTransactionSuccessful();}finally{db.endTransaction();}refresh();
+    }
+    void applyGoodreads(List<JSONObject> changes,String base)throws Exception{
+        if(!data.toString().equals(base))throw new IOException("El catálogo cambió; vuelve a comparar.");
+        db.beginTransaction();try{
+            for(JSONObject o:changes){String cat=o.getString("category");if(!cats().has(cat))CatalogDb.putCategory(db,cat,cat.equals(CollectionTypes.DIGITAL)?CollectionTypes.digital():new JSONArray());CatalogDb.putRecord(db,o);}
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}refresh();
+    }
     void category(String name, String field)throws Exception {
+        CollectionTypes.validateName(name);if(field!=null)CollectionTypes.validateName(field);
         JSONArray previous=cats().optJSONArray(name),a=previous==null?new JSONArray():new JSONArray(previous.toString());
         if(field!=null&&!field.trim().isEmpty()){
             if(Arrays.asList(COMMON).contains(field))throw new IOException("El campo ya existe");

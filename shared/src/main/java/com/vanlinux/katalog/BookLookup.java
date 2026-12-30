@@ -39,13 +39,13 @@ final class BookLookup {
     private static void put(Result r,String key,String value){if(value!=null&&!value.trim().isEmpty()&&!"null".equals(value))r.fields.put(key,value);}
     static byte[] cover(String isbn)throws Exception{
         if(Isbn.canonical(isbn)==null)throw new IOException("ISBN inválido");
-        return get("https://covers.openlibrary.org/b/isbn/"+isbn+"-L.jpg?default=false",PhotoStore.MAX_IMAGE);
+        return get("https://covers.openlibrary.org/b/isbn/"+isbn+"-L.jpg?default=false",PortableArchive.MAX_IMAGE);
     }
     private static byte[] get(String url,int max)throws Exception{
         HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();
         try{
             c.setConnectTimeout(10000);c.setReadTimeout(15000);c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent","Katalog-Android/1.0.1 (https://github.com/VanLinux/katalog)");
+            c.setRequestProperty("User-Agent","Katalog/1.1.0 (https://github.com/VanLinux/katalog)");
             int code=c.getResponseCode();
             // Cover service can redirect to its CDN. Follow at most two HTTPS redirects
             // to the expected Open Library/Internet Archive domains.
@@ -54,11 +54,11 @@ final class BookLookup {
                 if(location==null)throw new IOException("Respuesta sin dirección");
                 URL next=new URL(new URL(url),location);String host=next.getHost().toLowerCase(Locale.ROOT);
                 if(!"https".equals(next.getProtocol())||!(host.equals("openlibrary.org")||host.endsWith(".openlibrary.org")||host.equals("archive.org")||host.endsWith(".archive.org")))throw new IOException("Redirección no compatible");
-                HttpURLConnection redirected=(HttpURLConnection)next.openConnection();redirected.setConnectTimeout(10000);redirected.setReadTimeout(15000);redirected.setInstanceFollowRedirects(false);redirected.setRequestProperty("User-Agent","Katalog-Android/1.0.1");
-                try{if(redirected.getResponseCode()!=200)throw new IOException("El servicio no devolvió el archivo");try(InputStream in=redirected.getInputStream()){return PhotoStore.bytes(in,max);}}finally{redirected.disconnect();}
+                HttpURLConnection redirected=(HttpURLConnection)next.openConnection();redirected.setConnectTimeout(10000);redirected.setReadTimeout(15000);redirected.setInstanceFollowRedirects(false);redirected.setRequestProperty("User-Agent","Katalog/1.1.0");
+                try{if(redirected.getResponseCode()!=200)throw new IOException("El servicio no devolvió el archivo");try(InputStream in=redirected.getInputStream()){return PortableArchive.bytes(in,max);}}finally{redirected.disconnect();}
             }
             if(code!=200)throw new IOException("Open Library respondió HTTP "+code);
-            try(InputStream in=c.getInputStream()){return PhotoStore.bytes(in,max);}
+            try(InputStream in=c.getInputStream()){return PortableArchive.bytes(in,max);}
         }finally{c.disconnect();}
     }
 }

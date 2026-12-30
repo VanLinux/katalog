@@ -11,7 +11,7 @@ import java.util.*;
 /** Explicit stable release lookup. The OS installer, not this application,
  * replaces binaries; the catalogue stays outside the installation directory. */
 final class DesktopUpdates {
-    static final String VERSION=DesktopUpdates.class.getPackage().getImplementationVersion()==null?"1.0.1":DesktopUpdates.class.getPackage().getImplementationVersion(), RELEASES="https://github.com/VanLinux/katalog/releases";
+    static final String VERSION=DesktopUpdates.class.getPackage().getImplementationVersion()==null?"1.1.0":DesktopUpdates.class.getPackage().getImplementationVersion(), RELEASES="https://github.com/VanLinux/katalog/releases";
     static final String API="https://api.github.com/repos/VanLinux/katalog/releases?per_page=30";
     static final class Version implements Comparable<Version>{
         final int a,b,c;
